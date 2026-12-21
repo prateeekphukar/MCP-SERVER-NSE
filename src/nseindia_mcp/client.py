@@ -69,7 +69,6 @@ class NSEClient:
         self.config = config or ServerConfig()
         self.index_config = IndexConfig()
         self._client: Optional[httpx.AsyncClient] = None
-        self._cookies: Dict[str, str] = {}
         self._headers: Dict[str, str] = {}
         self._last_cookie_refresh: float = 0
         self._request_times: deque = deque()
@@ -128,9 +127,8 @@ class NSEClient:
         
         for page_url in cookie_pages:
             try:
-                resp = await client.get(page_url, headers=html_headers, cookies=self._cookies)
+                resp = await client.get(page_url, headers=html_headers)
                 new_cookies = dict(resp.cookies)
-                self._cookies.update(new_cookies)
                 if resp.status_code == 200 and new_cookies:
                     _debug(f"Got cookies from {page_url}: {list(new_cookies.keys())}")
                     break
@@ -141,7 +139,6 @@ class NSEClient:
         
         self._last_cookie_refresh = time.time()
         self._cookie_initialized = True
-        _debug(f"Final cookies: {list(self._cookies.keys())}")
     
     async def _ensure_cookies(self) -> None:
         """Make sure we have valid cookies before making an API call."""
@@ -184,6 +181,26 @@ class NSEClient:
     # Core request method
     # ----------------------------------------------------------------
     
+    async def _send(self, endpoint: str, params: Optional[Dict]) -> httpx.Response:
+        """Send a request, trying once more after a network or server error."""
+        client = await self._get_client()
+        for last_try in (False, True):
+            await self._throttle()
+            _debug(f"GET {endpoint}  params={params}")
+            try:
+                response = await client.get(
+                    f"{self.config.NSE_BASE_URL}{endpoint}",
+                    params=params,
+                    headers=self._get_headers(),
+                )
+            except httpx.HTTPError as exc:
+                if last_try:
+                    raise NSEError(f"Could not reach NSE ({endpoint}): {exc!r}") from exc
+            else:
+                if last_try or not (response.status_code == 429 or response.status_code >= 500):
+                    return response
+            await asyncio.sleep(self.config.RETRY_DELAY)
+    
     async def _request(
         self,
         endpoint: str,
@@ -191,7 +208,7 @@ class NSEClient:
         cache_ttl: float = 1.0,
         _retry: int = 0,
     ) -> Any:
-        """Make an API request with caching, rate limiting, cookies and one retry.
+        """Make an API request with caching, rate limiting, cookies and retries.
         
         Returns the parsed JSON. Raises NSEError if NSE does not return usable
         data, so that a failure is never mistaken for an empty result.
@@ -203,22 +220,9 @@ class NSEClient:
         
         await self._ensure_cookies()
         started = time.time()
-        client = await self._get_client()
-        
         async with self._semaphore:
-            await self._throttle()
-            _debug(f"GET {endpoint}  params={params}")
-            try:
-                response = await client.get(
-                    f"{self.config.NSE_BASE_URL}{endpoint}",
-                    params=params,
-                    headers=self._get_headers(),
-                    cookies=self._cookies,
-                )
-            except httpx.HTTPError as exc:
-                raise NSEError(f"Could not reach NSE ({endpoint}): {exc!r}") from exc
+            response = await self._send(endpoint, params)
         _debug(f"  -> HTTP {response.status_code}  length={len(response.content)}")
-        self._cookies.update(dict(response.cookies))
         
         if response.status_code in (401, 403) and _retry < 1:
             # Cookie expired or blocked: refresh (once, if several calls hit this) and retry

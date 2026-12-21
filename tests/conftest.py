@@ -37,6 +37,7 @@ class FakeNSE:
 
     def __init__(self):
         self.requests = []
+        self.cookies = []
         self.override = {}
 
     async def handle(self, request):
@@ -44,8 +45,9 @@ class FakeNSE:
         path, params = request.url.path, dict(request.url.params)
         if not path.startswith("/api/"):
             self.requests.append("cookies")
-            return httpx.Response(200, headers={"set-cookie": "nsit=1"})
+            return httpx.Response(200, headers={"set-cookie": "nsit=1; Path=/"})
         self.requests.append((path, params))
+        self.cookies.append(request.headers.get("cookie"))
         if path in self.override:
             answer = self.override[path]
             answer = answer(params) if callable(answer) else answer

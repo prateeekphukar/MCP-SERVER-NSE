@@ -16,6 +16,7 @@ class ServerConfig:
     # Request settings
     REQUEST_TIMEOUT: float = 10.0
     MAX_CONCURRENT_REQUESTS: int = 10
+    RETRY_DELAY: float = 1.0  # seconds before retrying a timeout or server error
     
     # Rate limiting
     RATE_LIMIT_REQUESTS: int = 50

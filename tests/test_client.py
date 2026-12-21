@@ -174,3 +174,33 @@ async def test_rate_limit_is_enforced(client):
     assert time.monotonic() - started < 0.25
     await client.search_symbols("relia")
     assert time.monotonic() - started >= 0.29
+
+
+@pytest.mark.parametrize("failure", [httpx.Response(503), httpx.ReadTimeout("slow")])
+async def test_a_passing_failure_is_retried(client, nse, failure):
+    client.config.RETRY_DELAY = 0
+    failures = [failure]
+
+    def answer(params):
+        if not failures:
+            return None
+        problem = failures.pop()
+        if isinstance(problem, Exception):
+            raise problem
+        return problem
+
+    nse.override["/api/allIndices"] = answer
+    assert (await client.get_index_data("NIFTY 50")).value == 25562.55
+
+
+async def test_a_lasting_failure_is_reported(client, nse):
+    client.config.RETRY_DELAY = 0
+    nse.override["/api/allIndices"] = httpx.Response(503)
+    with pytest.raises(NSEError, match="HTTP 503"):
+        await client.get_all_indices()
+    assert len([r for r in nse.requests if r != "cookies"]) == 2
+
+
+async def test_session_cookies_are_sent(client, nse):
+    await client.get_all_indices()
+    assert nse.cookies == ["nsit=1"]

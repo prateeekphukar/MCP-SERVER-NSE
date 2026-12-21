@@ -1,11 +1,19 @@
 """MCP tools and resources for the NSE India server."""
 
-from typing import Any, Dict, List
+import functools
+import logging
+from typing import Any, Callable, Dict, List
 
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 
 from .analysis import analyze_option_chain
-from .client import NSEClient
+from .client import NSEClient, NSEError
+
+logger = logging.getLogger(__name__)
+
+# Each quote takes two requests, and NSE_RATE_LIMIT allows 50 a minute
+MAX_QUOTES = 20
 
 
 def _compact(model: Any) -> Dict[str, Any]:
@@ -13,38 +21,64 @@ def _compact(model: Any) -> Dict[str, Any]:
     return {k: v for k, v in model.to_dict().items() if v is not None}
 
 
+def _explain_format_changes(fn: Callable) -> Callable:
+    """Turn the errors caused by a missing or renamed NSE field into a clear one."""
+
+    @functools.wraps(fn)
+    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await fn(*args, **kwargs)
+        except (KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:
+            logger.exception("%s could not read NSE's response", fn.__name__)
+            raise NSEError(
+                f"Could not read NSE's response. The format NSE sends has changed ({exc!r})"
+            ) from exc
+
+    return wrapper
+
+
 def register_tools(mcp: FastMCP, client: NSEClient) -> None:
     """Register every tool and resource on the server."""
 
+    def tool(fn: Callable) -> Callable:
+        annotations = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
+        return mcp.tool(annotations=annotations)(_explain_format_changes(fn))
+
+    def resource(uri: str) -> Callable:
+        register = mcp.resource(uri, mime_type="application/json")
+        return lambda fn: register(_explain_format_changes(fn))
+
     # ---------------------------------------------------------------- stocks
 
-    @mcp.tool()
+    @tool
     async def get_stock_quote(symbol: str) -> Dict[str, Any]:
         """Quote for an NSE stock: price, OHLC, volume, VWAP, delivery %, 52-week range,
         price band and the top 5 bids and asks (empty outside market hours)."""
         return _compact(await client.get_quote(symbol))
 
-    @mcp.tool()
+    @tool
     async def get_multiple_quotes(symbols: List[str]) -> List[Dict[str, Any]]:
-        """Quotes for several NSE stocks at once. Fails if any symbol is unknown."""
+        """Quotes for up to 20 NSE stocks at once. Fails if any symbol is unknown."""
+        if len(symbols) > MAX_QUOTES:
+            raise NSEError(f"At most {MAX_QUOTES} symbols per call, got {len(symbols)}")
         return [_compact(q) for q in await client.get_multiple_quotes(symbols)]
 
-    @mcp.tool()
+    @tool
     async def search_stock(query: str) -> List[Dict[str, Any]]:
         """Find NSE stocks by company name or partial symbol."""
         return await client.search_symbols(query)
 
-    @mcp.tool()
+    @tool
     async def get_company_info(symbol: str) -> Dict[str, Any]:
         """Company name, sector, industry, ISIN, listing date and face value."""
         return _compact(await client.get_company_info(symbol))
 
-    @mcp.tool()
+    @tool
     async def get_corporate_actions(symbol: str) -> List[Dict[str, Any]]:
         """Dividends, bonuses, splits and rights for a stock, with ex and record dates."""
         return [_compact(a) for a in await client.get_corporate_actions(symbol)]
 
-    @mcp.tool()
+    @tool
     async def get_historical_data(
         symbol: str, days: int = 30, start_date: str = "", end_date: str = ""
     ) -> List[Dict[str, Any]]:
@@ -59,12 +93,12 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
 
     # --------------------------------------------------------------- options
 
-    @mcp.tool()
+    @tool
     async def get_expiry_dates(symbol: str) -> List[str]:
         """Option expiry dates for a stock or index, nearest first."""
         return await client.get_expiry_dates(symbol)
 
-    @mcp.tool()
+    @tool
     async def get_option_chain(
         symbol: str, expiry: str = "", strikes_around_atm: int = 10
     ) -> Dict[str, Any]:
@@ -82,7 +116,7 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
             chain = {**chain, "strikes": strikes[low:atm + strikes_around_atm + 1]}
         return chain
 
-    @mcp.tool()
+    @tool
     async def get_options_for_strike(
         symbol: str, strike_price: float, expiry: str = ""
     ) -> Dict[str, Any]:
@@ -106,7 +140,7 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
         common = ("symbol", "underlying_value", "expiry", "timestamp")
         return {k: result[k] for k in common + fields}
 
-    @mcp.tool()
+    @tool
     async def get_option_chain_analysis(symbol: str, expiry: str = "") -> Dict[str, Any]:
         """Everything derived from an option chain: PCR, max pain, OI support and
         resistance, OI buildup and ATM IV. Defaults to the nearest expiry.
@@ -117,19 +151,19 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
         """
         return await analysis(symbol, expiry)
 
-    @mcp.tool()
+    @tool
     async def get_pcr(symbol: str, expiry: str = "") -> Dict[str, Any]:
         """Put-call ratio by OI and by volume."""
         return await analysis(
             symbol, expiry, "pcr_oi", "pcr_volume", "total_ce_oi", "total_pe_oi", "sentiment"
         )
 
-    @mcp.tool()
+    @tool
     async def get_max_pain(symbol: str, expiry: str = "") -> Dict[str, Any]:
         """Max pain strike and its distance from the spot price."""
         return await analysis(symbol, expiry, "max_pain", "max_pain_distance_pct")
 
-    @mcp.tool()
+    @tool
     async def get_oi_analysis(symbol: str, expiry: str = "") -> Dict[str, Any]:
         """Strikes with the most open interest and the largest increases in it."""
         return await analysis(
@@ -138,24 +172,24 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
             "top_ce_oi_buildup", "top_pe_oi_buildup",
         )
 
-    @mcp.tool()
+    @tool
     async def get_iv_data(symbol: str, expiry: str = "") -> Dict[str, Any]:
         """Implied volatility for the three strikes nearest the spot price."""
         return await analysis(symbol, expiry, "atm_implied_volatility")
 
-    @mcp.tool()
+    @tool
     async def get_futures(symbol: str) -> List[Dict[str, Any]]:
         """Futures contracts for an index or F&O stock: price, OHLC, volume and OI."""
         return [_compact(f) for f in await client.get_futures_data(symbol)]
 
     # --------------------------------------------------- market and indices
 
-    @mcp.tool()
+    @tool
     async def get_market_status() -> Dict[str, Any]:
         """Whether NSE is open, closed or in pre-open, as reported by NSE, per segment."""
         return _compact(await client.get_market_status())
 
-    @mcp.tool()
+    @tool
     async def get_market_overview() -> List[Dict[str, Any]]:
         """Every NSE index with its price, change, breadth and valuation (135+ rows).
 
@@ -163,17 +197,17 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
         """
         return [_compact(i) for i in await client.get_all_indices()]
 
-    @mcp.tool()
+    @tool
     async def get_index_data(index_name: str) -> Dict[str, Any]:
         """One index by its full name, e.g. NIFTY 50, NIFTY BANK, NIFTY IT."""
         return _compact(await client.get_index_data(index_name))
 
-    @mcp.tool()
+    @tool
     async def get_index_constituents(index_name: str) -> List[Dict[str, Any]]:
         """The stocks in an index with their current prices."""
         return await client.get_index_constituents(index_name)
 
-    @mcp.tool()
+    @tool
     async def get_index_history(
         index_name: str, days: int = 30, start_date: str = "", end_date: str = ""
     ) -> List[Dict[str, Any]]:
@@ -184,7 +218,7 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
         rows = await client.get_historical_index_data(index_name, days, start_date, end_date)
         return [_compact(r) for r in rows]
 
-    @mcp.tool()
+    @tool
     async def get_sector_performance() -> List[Dict[str, Any]]:
         """NSE's sectoral indices plus NIFTY BANK, best performer first."""
         sectors = [
@@ -194,12 +228,12 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
         sectors.sort(key=lambda i: i.percent_change or 0, reverse=True)
         return [_compact(i) for i in sectors]
 
-    @mcp.tool()
+    @tool
     async def get_india_vix() -> Dict[str, Any]:
         """India VIX, the expected volatility of the NIFTY 50."""
         return _compact(await client.get_index_data("INDIA VIX"))
 
-    @mcp.tool()
+    @tool
     async def get_market_breadth() -> Dict[str, Any]:
         """Advancing, declining and unchanged counts, as published by NSE.
 
@@ -208,19 +242,19 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
         """
         return await client.get_advances_declines()
 
-    @mcp.tool()
+    @tool
     async def get_fii_dii_activity() -> List[Dict[str, Any]]:
         """FII and DII cash market buying and selling for the latest session, in INR crore."""
         return await client.get_fii_dii_activity()
 
-    @mcp.tool()
+    @tool
     async def get_trading_holidays() -> List[Dict[str, Any]]:
         """This year's NSE equity market holidays, including past ones."""
         return await client.get_trading_holidays()
 
     # ------------------------------------------------------ movers and deals
 
-    @mcp.tool()
+    @tool
     async def get_top_gainers_losers(index: str = "NIFTY 50", limit: int = 10) -> Dict[str, Any]:
         """Top gainers and losers, at most 20 of each.
 
@@ -231,12 +265,12 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
             "losers": await client.get_top_losers(limit, index),
         }
 
-    @mcp.tool()
+    @tool
     async def get_most_active_securities(by: str = "volume", limit: int = 10) -> List[Dict[str, Any]]:
         """Most active NSE stocks by 'volume' (shares) or 'value' (INR)."""
         return await client.get_most_active(limit, by)
 
-    @mcp.tool()
+    @tool
     async def get_52week_high_low(limit: int = 25) -> Dict[str, Any]:
         """Stocks that hit a new 52-week high or low today, with the count NSE lists of each."""
         highs = await client.get_52week_high_low("high")
@@ -256,51 +290,51 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
             "deals": result["deals"][:limit],
         }
 
-    @mcp.tool()
+    @tool
     async def get_bulk_deals(symbol: str = "", limit: int = 50) -> Dict[str, Any]:
         """Bulk deals from the latest published session, optionally for one stock."""
         return await large_deals("bulk", symbol, limit)
 
-    @mcp.tool()
+    @tool
     async def get_block_deals(symbol: str = "", limit: int = 50) -> Dict[str, Any]:
         """Block deals from the latest published session, optionally for one stock."""
         return await large_deals("block", symbol, limit)
 
-    @mcp.tool()
+    @tool
     async def get_pre_open_data(limit: int = 50) -> List[Dict[str, Any]]:
         """Pre-open session results by turnover, with the indicative equilibrium price (IEP)."""
         return await client.get_pre_open_data(limit)
 
     # ----------------------------------------------------------------- other
 
-    @mcp.tool()
+    @tool
     async def get_etfs(query: str = "", limit: int = 25) -> List[Dict[str, Any]]:
         """ETFs listed on NSE with price and NAV, filtered by symbol or asset, e.g. 'gold'."""
         return (await client.get_etfs(query))[:limit]
 
-    @mcp.tool()
+    @tool
     async def get_usdinr_futures_price() -> Dict[str, Any]:
         """Last traded price of the near-month USDINR future. This is not the spot rate."""
         return _compact(await client.get_currency_rate("USDINR"))
 
     # ------------------------------------------------------------- resources
 
-    @mcp.resource("market://status", mime_type="application/json")
+    @resource("market://status")
     async def market_status() -> Dict[str, Any]:
         """Current market status for all NSE segments."""
         return _compact(await client.get_market_status())
 
-    @mcp.resource("market://nifty50", mime_type="application/json")
+    @resource("market://nifty50")
     async def nifty50() -> List[Dict[str, Any]]:
         """NIFTY 50 constituents with current prices."""
         return await client.get_index_constituents("NIFTY 50")
 
-    @mcp.resource("market://banknifty", mime_type="application/json")
+    @resource("market://banknifty")
     async def banknifty() -> List[Dict[str, Any]]:
         """NIFTY BANK constituents with current prices."""
         return await client.get_index_constituents("NIFTY BANK")
 
-    @mcp.resource("market://indices", mime_type="application/json")
+    @resource("market://indices")
     async def indices() -> List[Dict[str, Any]]:
         """All NSE indices with current values."""
         return [_compact(i) for i in await client.get_all_indices()]
