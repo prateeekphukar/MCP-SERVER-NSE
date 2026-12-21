@@ -1,6 +1,6 @@
-# 🇮🇳 NSE India MCP server
+# 🇮🇳 MCP SERVER NSE
 
-[![CI](https://github.com/prateeekphukar/mcp-server-nse-minimix/actions/workflows/ci.yml/badge.svg)](https://github.com/prateeekphukar/mcp-server-nse-minimix/actions/workflows/ci.yml)
+[![CI](https://github.com/prateeekphukar/MCP-SERVER-NSE/actions/workflows/ci.yml/badge.svg)](https://github.com/prateeekphukar/MCP-SERVER-NSE/actions/workflows/ci.yml)
 
 A **Model Context Protocol (MCP)** server and async Python client for **National Stock Exchange of India** data: quotes, history, indices, option chains and analytics, futures, movers, deals and corporate actions.
 
@@ -33,7 +33,7 @@ If NSE blocks a request or changes an API, the tool returns an error that says s
 This installs the server and its skills together. You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches Python and the dependencies for you.
 
 ```
-/plugin install nse-india --marketplace prateeekphukar/mcp-server-nse-minimix
+/plugin install nse-india --marketplace prateeekphukar/MCP-SERVER-NSE
 ```
 
 Then ask a question, or call a skill directly:
@@ -51,8 +51,8 @@ The first start downloads the dependencies. If Claude Code reports that the serv
 You need Python 3.11+.
 
 ```bash
-git clone https://github.com/prateeekphukar/mcp-server-nse-minimix.git
-cd mcp-server-nse-minimix
+git clone https://github.com/prateeekphukar/MCP-SERVER-NSE.git
+cd MCP-SERVER-NSE
 pip install -e .
 ```
 
@@ -102,7 +102,7 @@ asyncio.run(main())
 ## 📦 Project Structure
 
 ```
-mcp-server-nse-minimix/
+MCP-SERVER-NSE/
 ├── .claude-plugin/             # Claude Code plugin and marketplace manifests
 ├── skills/                     # Skills that use the server's tools
 ├── pyproject.toml              # Project metadata & dependencies

@@ -5,8 +5,8 @@
   "author": {
     "name": "Pratik Fulkar"
   },
-  "homepage": "https://github.com/prateeekphukar/mcp-server-nse-minimix",
-  "repository": "https://github.com/prateeekphukar/mcp-server-nse-minimix",
+  "homepage": "https://github.com/prateeekphukar/MCP-SERVER-NSE",
+  "repository": "https://github.com/prateeekphukar/MCP-SERVER-NSE",
   "license": "MIT",
   "keywords": ["nse", "india", "stocks", "options", "market-data", "mcp"],
   "mcpServers": {
