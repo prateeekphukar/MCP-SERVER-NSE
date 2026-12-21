@@ -4,7 +4,7 @@
 
 Lets Claude and other AI assistants look up data from the **National Stock Exchange of India**: quotes, history, indices, option chains, futures, movers, deals and corporate actions. It is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server, and also works as an async Python client.
 
-[Website](https://prateeekphukar.github.io/MCP-SERVER-NSE/) · [Install](#install) · [Tools](#tools) · [Terms and warnings](TERMS.md) · [Buy me a coffee](https://www.buymeacoffee.com/peedeefff)
+[Website](https://prateeekphukar.github.io/MCP-SERVER-NSE/) · [Install](#install) · [Tools](#tools) · [Terms and warnings](TERMS.md)
 
 > [!WARNING]
 > - **NSE's terms prohibit automated data collection.** This server reads NSE's public website, not an official API. Whether and how you use it is your responsibility. Read the [terms and warnings](TERMS.md) first.
@@ -243,10 +243,6 @@ Don't add `br` to the `Accept-Encoding` header. NSE would then answer with brotl
 - [ ] Test during market hours
 - [ ] BSE data. BSE's API currently refuses automated requests (HTTP 403).
 - [ ] Move to version 2 of the `mcp` SDK
-
-## Support
-
-The project is free. If it's useful to you, you can [buy me a coffee](https://www.buymeacoffee.com/peedeefff) or star the repo. Donations support the work on the code and don't buy data or advice.
 
 ## Documents
 

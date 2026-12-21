@@ -17,8 +17,4 @@ It runs on your own computer.
 
 The [website](https://prateeekphukar.github.io/MCP-SERVER-NSE/) sets no cookies. GitHub Pages hosts it and Google Fonts supplies its typefaces, so both receive your IP address.
 
-## Links
-
-GitHub and Buy Me a Coffee have their own privacy policies.
-
 For questions, [open an issue](https://github.com/prateeekphukar/MCP-SERVER-NSE/issues). Issues are public, so leave out personal details.

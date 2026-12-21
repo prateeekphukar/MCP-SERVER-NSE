@@ -34,10 +34,6 @@ This is an independent project. It is not made, endorsed or supported by the Nat
 
 The software is provided "as is". As the [MIT License](LICENSE) sets out, the author is not liable for any loss or damage from using it, including trading losses.
 
-## Donations
-
-Donations are voluntary. They support the work on this code. They don't buy data, advice, support or any extra feature.
-
 ## Changes and contact
 
 The date at the top shows the latest version. For questions, [open an issue](https://github.com/prateeekphukar/MCP-SERVER-NSE/issues).
