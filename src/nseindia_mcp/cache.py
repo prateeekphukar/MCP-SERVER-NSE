@@ -1,13 +1,11 @@
 """Caching mechanism for NSE India MCP Server"""
 
-import json
 import hashlib
-import time
-from typing import Optional, Any, Dict, TypeVar, Type
-from datetime import datetime
-from dataclasses import dataclass
-from functools import wraps
+import json
 import threading
+import time
+from dataclasses import dataclass
+from typing import Any, Dict, Optional, TypeVar
 
 T = TypeVar("T")
 
@@ -127,6 +125,8 @@ class RequestCache:
         """Cache API response"""
         key = self._make_key(url, params)
         with self._lock:
+            # Option chains are ~500 KB each, so drop expired entries as we go
+            self._response_cache = {k: e for k, e in self._response_cache.items() if e.is_valid}
             self._response_cache[key] = CacheEntry(
                 data=response,
                 timestamp=time.time(),

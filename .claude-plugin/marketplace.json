@@ -1,0 +1,14 @@
+{
+  "name": "nse-india-mcp",
+  "description": "NSE India market data for Claude Code",
+  "owner": {
+    "name": "Pratik Fulkar"
+  },
+  "plugins": [
+    {
+      "name": "nse-india",
+      "source": "./",
+      "description": "Live and historical data from the National Stock Exchange of India, with skills for market wraps, stock snapshots and option chain analysis."
+    }
+  ]
+}

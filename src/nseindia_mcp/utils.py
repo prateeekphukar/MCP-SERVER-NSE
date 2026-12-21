@@ -1,12 +1,10 @@
 """Utility functions for NSE India MCP Server"""
 
-import re
-import time
 import asyncio
-from typing import Optional, List, Dict, Any, Union
-from datetime import datetime, date, timedelta
-from decimal import Decimal
 import json
+import re
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional, Union
 
 
 def format_number(value: Any, decimals: int = 2) -> Optional[float]:
@@ -34,8 +32,12 @@ def format_volume(value: Any) -> Optional[int]:
     if value is None:
         return None
     try:
+        if isinstance(value, str):
+            # NSE sends some volumes as "98.47 K", "7,359.08 L" (lakh) or "1.2 Cr" (crore)
+            number, _, unit = value.replace(",", "").strip().partition(" ")
+            return round(float(number) * {"": 1, "K": 1e3, "L": 1e5, "Cr": 1e7}[unit])
         return int(float(value))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, KeyError):
         return None
 
 
@@ -62,16 +64,12 @@ def parse_date(date_str: Optional[str]) -> Optional[date]:
     """Parse date string to date object"""
     if not date_str:
         return None
-    try:
-        return datetime.strptime(date_str, "%d-%m-%Y").date()
-    except ValueError:
+    for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y", "%d-%b-%Y"):
         try:
-            return datetime.strptime(date_str, "%Y-%m-%d").date()
+            return datetime.strptime(date_str, fmt).date()
         except ValueError:
-            try:
-                return datetime.strptime(date_str, "%d/%m/%Y").date()
-            except ValueError:
-                return None
+            continue
+    return None
 
 
 def parse_datetime(datetime_str: Optional[str]) -> Optional[datetime]:
@@ -85,6 +83,7 @@ def parse_datetime(datetime_str: Optional[str]) -> Optional[datetime]:
         "%Y-%m-%dT%H:%M:%S",
         "%Y-%m-%dT%H:%M:%SZ",
         "%d-%m-%YT%H:%M:%S",
+        "%d-%b-%Y %H:%M:%S",
     ]
     for fmt in formats:
         try:
@@ -113,57 +112,6 @@ def get_nse_time() -> datetime:
     import pytz
     ist = pytz.timezone("Asia/Kolkata")
     return datetime.now(ist)
-
-
-def is_market_open() -> bool:
-    """Check if NSE market is currently open"""
-    now = get_nse_time()
-    current_time = now.time()
-    current_weekday = now.weekday()
-    
-    # NSE is closed on weekends
-    if current_weekday >= 5:
-        return False
-    
-    # Market hours: 9:15 AM to 3:30 PM IST
-    from datetime import time
-    market_open = time(9, 15)
-    market_close = time(15, 30)
-    
-    return market_open <= current_time <= market_close
-
-
-def get_market_session() -> str:
-    """Get current market session"""
-    now = get_nse_time()
-    current_time = now.time()
-    current_weekday = now.weekday()
-    
-    if current_weekday >= 5:
-        return "closed"
-    
-    from datetime import time
-    
-    # Pre-market session: 9:00 AM to 9:15 AM
-    pre_open_start = time(9, 0)
-    pre_open_end = time(9, 15)
-    
-    # Market session: 9:15 AM to 3:30 PM
-    market_start = time(9, 15)
-    market_end = time(15, 30)
-    
-    # Post-market session: 3:40 PM to 4:00 PM
-    post_close_start = time(15, 40)
-    post_close_end = time(16, 0)
-    
-    if pre_open_start <= current_time < pre_open_end:
-        return "pre_open"
-    elif market_start <= current_time < market_end:
-        return "open"
-    elif post_close_start <= current_time < post_close_end:
-        return "post_close"
-    else:
-        return "closed"
 
 
 def clean_symbol(symbol: Optional[str]) -> Optional[str]:
@@ -231,7 +179,7 @@ def retry_decorator(
             for attempt in range(max_retries):
                 try:
                     return await func(*args, **kwargs)
-                except exceptions as e:
+                except exceptions:
                     if attempt == max_retries - 1:
                         raise
                     await asyncio.sleep(current_delay)
@@ -275,8 +223,6 @@ __all__ = [
     "format_date",
     "format_datetime",
     "get_nse_time",
-    "is_market_open",
-    "get_market_session",
     "clean_symbol",
     "get_date_range",
     "calculate_percentage_change",

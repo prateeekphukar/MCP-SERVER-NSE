@@ -10,17 +10,18 @@ This server provides high-frequency access to:
 - Historical data
 - Market status and trading sessions
 - Company fundamentals and corporate actions
-- Mutual fund data
-- Currency and debt market data
+- ETF data
+- USDINR futures price
 """
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"
 __author__ = "NSE India MCP Team"
 
-from .client import NSEClient
-from .models import *
+from .client import NSEClient, NSEError
+from .models import *  # noqa: F403
 
 __all__ = [
     "NSEClient",
+    "NSEError",
     "__version__",
 ]

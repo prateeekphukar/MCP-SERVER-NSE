@@ -1,11 +1,9 @@
 """Data models for NSE India MCP Server"""
 
 from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Any, Union
-from datetime import datetime, date
+from datetime import date, datetime
 from enum import Enum
-from decimal import Decimal
-import json
+from typing import Any, Dict, List, Optional
 
 
 class MarketStatus(Enum):
@@ -70,11 +68,14 @@ class StockQuote:
     # Market depth
     best_5_buy: Optional[List[Dict]] = None
     best_5_sell: Optional[List[Dict]] = None
+    total_buy_quantity: Optional[int] = None
+    total_sell_quantity: Optional[int] = None
     
     # Additional info
+    company_name: Optional[str] = None
     year_high: Optional[float] = None
     year_low: Optional[float] = None
-    circuit_limit: Optional[float] = None
+    price_band: Optional[str] = None
     tick_size: Optional[float] = None
     
     timestamp: Optional[datetime] = None
@@ -100,9 +101,12 @@ class StockQuote:
             "delivery_percent": self.delivery_percent,
             "best_5_buy": self.best_5_buy,
             "best_5_sell": self.best_5_sell,
+            "total_buy_quantity": self.total_buy_quantity,
+            "total_sell_quantity": self.total_sell_quantity,
+            "company_name": self.company_name,
             "year_high": self.year_high,
             "year_low": self.year_low,
-            "circuit_limit": self.circuit_limit,
+            "price_band": self.price_band,
             "tick_size": self.tick_size,
             "timestamp": self.timestamp.isoformat() if self.timestamp else None,
             "last_update_time": self.last_update_time,
@@ -124,6 +128,9 @@ class IndexData:
     low: Optional[float] = None
     
     # Index-specific
+    category: Optional[str] = None
+    advances: Optional[int] = None
+    declines: Optional[int] = None
     market_cap: Optional[float] = None
     dividend_yield: Optional[float] = None
     pe_ratio: Optional[float] = None
@@ -145,6 +152,9 @@ class IndexData:
             "open": self.open,
             "high": self.high,
             "low": self.low,
+            "category": self.category,
+            "advances": self.advances,
+            "declines": self.declines,
             "market_cap": self.market_cap,
             "dividend_yield": self.dividend_yield,
             "pe_ratio": self.pe_ratio,
@@ -425,68 +435,16 @@ class CorporateAction:
 
 
 @dataclass
-class MutualFundData:
-    """Represents mutual fund data"""
-    scheme_name: str
-    scheme_code: str
-    nav: float
-    nav_date: str
-    
-    # Extended fields
-    previous_nav: Optional[float] = None
-    change: Optional[float] = None
-    percent_change: Optional[float] = None
-    
-    # Fund details
-    fund_house: Optional[str] = None
-    scheme_type: Optional[str] = None
-    scheme_category: Optional[str] = None
-    fund_manager: Optional[str] = None
-    
-    # Performance
-    aum: Optional[float] = None  # Assets Under Management
-    expense_ratio: Optional[float] = None
-    return_1d: Optional[float] = None
-    return_7d: Optional[float] = None
-    return_30d: Optional[float] = None
-    return_1y: Optional[float] = None
-    return_3y: Optional[float] = None
-    return_5y: Optional[float] = None
-    
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "scheme_name": self.scheme_name,
-            "scheme_code": self.scheme_code,
-            "nav": self.nav,
-            "nav_date": self.nav_date,
-            "previous_nav": self.previous_nav,
-            "change": self.change,
-            "percent_change": self.percent_change,
-            "fund_house": self.fund_house,
-            "scheme_type": self.scheme_type,
-            "scheme_category": self.scheme_category,
-            "fund_manager": self.fund_manager,
-            "aum": self.aum,
-            "expense_ratio": self.expense_ratio,
-            "return_1d": self.return_1d,
-            "return_7d": self.return_7d,
-            "return_30d": self.return_30d,
-            "return_1y": self.return_1y,
-            "return_3y": self.return_3y,
-            "return_5y": self.return_5y,
-        }
-
-
-@dataclass
 class CurrencyData:
     """Represents currency data"""
-    pair: str  # USDINR, EURINR, etc.
-    bid: float
-    ask: float
+    pair: str  # USDINR
     last_price: float
-    change: float
-    percent_change: float
+    expiry_date: Optional[str] = None  # the price is a futures price, not spot
     
+    bid: Optional[float] = None
+    ask: Optional[float] = None
+    change: Optional[float] = None
+    percent_change: Optional[float] = None
     previous_close: Optional[float] = None
     open: Optional[float] = None
     high: Optional[float] = None
@@ -497,6 +455,7 @@ class CurrencyData:
     def to_dict(self) -> Dict[str, Any]:
         return {
             "pair": self.pair,
+            "expiry_date": self.expiry_date,
             "bid": self.bid,
             "ask": self.ask,
             "last_price": self.last_price,
@@ -518,6 +477,7 @@ class MarketStatusInfo:
     trading_time: Optional[str] = None
     next_session: Optional[str] = None
     remarks: Optional[str] = None
+    segments: Optional[List[Dict]] = None  # status of every NSE segment
     
     # Session details
     pre_open_start: Optional[str] = None
@@ -533,6 +493,7 @@ class MarketStatusInfo:
             "trading_time": self.trading_time,
             "next_session": self.next_session,
             "remarks": self.remarks,
+            "segments": self.segments,
             "pre_open_start": self.pre_open_start,
             "pre_open_end": self.pre_open_end,
             "market_open": self.market_open,

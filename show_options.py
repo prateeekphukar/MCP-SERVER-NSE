@@ -1,10 +1,11 @@
 """Show top 3 stocks' options data from NSE — writes to file."""
 import asyncio
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), 'src')))
-from nseindia_mcp.client import NSEClient
+from nseindia_mcp.client import NSEClient, NSEError
+from nseindia_mcp.utils import parse_date
 
 OUT = os.path.join(os.path.dirname(__file__), "options_out.txt")
 
@@ -15,9 +16,10 @@ async def main():
         print(msg)
 
     async with NSEClient() as client:
-        active = await client.get_most_active(3)
+        # Not every active stock has options, so start from the F&O gainers
+        active = await client.get_top_gainers(3, "F&O")
         symbols = [s["symbol"] for s in active]
-        p(f"Top 3 Most Active Stocks: {', '.join(symbols)}")
+        p(f"Top 3 F&O Gainers: {', '.join(symbols)}")
         p()
 
         for sym in symbols:
@@ -27,13 +29,14 @@ async def main():
                 p(f"  {sym}  |  LTP: {q.last_price}  |  Change: {q.change} ({q.percent_change}%)")
             p("-" * 70)
 
-            opts = await client.get_options_data(sym)
-            if not opts:
+            try:
+                opts = await client.get_options_data(sym)
+            except NSEError:
                 p("  No options data available.")
                 p()
                 continue
 
-            expiries = sorted(set(o.expiry_date for o in opts))
+            expiries = sorted(set(o.expiry_date for o in opts), key=parse_date)
             nearest = expiries[0] if expiries else None
 
             near_opts = [o for o in opts if o.expiry_date == nearest]
@@ -47,7 +50,7 @@ async def main():
             for o in near_opts[:10]:
                 try:
                     p(f"  {o.option_type:<4} {o.strike_price:>10.2f} {o.last_price:>10.2f} {o.change:>10.2f} {o.volume:>12,} {o.oi:>12,} {o.oi_change:>12,}")
-                except:
+                except (TypeError, ValueError):  # a value NSE did not send
                     p(f"  {o.option_type:<4} {str(o.strike_price):>10} {str(o.last_price):>10} {str(o.change):>10} {str(o.volume):>12} {str(o.oi):>12} {str(o.oi_change):>12}")
             p()
 

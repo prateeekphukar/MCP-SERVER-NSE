@@ -8,35 +8,66 @@ This client handles NSE India's anti-bot protections by:
 """
 
 import asyncio
-import httpx
 import json
+import logging
 import time
-import re
-import sys
-from typing import Optional, Dict, Any, List, Union
-from datetime import datetime, date, timedelta
+from collections import deque
+from datetime import date, timedelta
+from typing import Any, Dict, List, Optional, Tuple, Union
 
-from .config import ServerConfig, IndexConfig
+import httpx
+
+from .cache import api_cache
+from .config import IndexConfig, ServerConfig
 from .models import (
-    StockQuote, IndexData, FuturesData, OptionsData,
-    HistoricalData, CompanyInfo, CorporateAction,
-    MutualFundData, CurrencyData, MarketStatusInfo, MarketStatus
+    CompanyInfo,
+    CorporateAction,
+    CurrencyData,
+    FuturesData,
+    HistoricalData,
+    IndexData,
+    MarketStatus,
+    MarketStatusInfo,
+    OptionsData,
+    StockQuote,
 )
-from .cache import data_cache, api_cache, historical_cache
 from .utils import (
-    clean_symbol, parse_date, parse_datetime,
-    format_number, format_percentage, format_volume,
-    calculate_change, calculate_percentage_change,
-    get_market_session, is_market_open
+    clean_symbol,
+    format_number,
+    format_percentage,
+    format_volume,
+    get_nse_time,
+    parse_date,
+    parse_datetime,
 )
 
-# Enable debug logging to stderr so it doesn't interfere with JSON output
-DEBUG = True
+_debug = logging.getLogger(__name__).debug
 
-def _debug(msg: str) -> None:
-    """Print debug message to stderr"""
-    if DEBUG:
-        print(f"[DEBUG] {msg}", file=sys.stderr)
+QUOTE_API = "/api/NextApi/apiClient/GetQuoteApi"
+
+# Symbols whose options are index options
+INDEX_OPTION_SYMBOLS = {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50"}
+
+# NSE silently returns only the latest 70 rows of history, so longer ranges
+# are fetched in windows short enough to stay under that.
+HISTORY_WINDOW_DAYS = 90
+
+# Groups that NSE's gainers/losers feed is split into
+MOVER_GROUPS = {
+    "NIFTY 50": "NIFTY",
+    "NIFTY BANK": "BANKNIFTY",
+    "NIFTY NEXT 50": "NIFTYNEXT50",
+    "F&O": "FOSec",
+    "ALL": "allSec",
+}
+
+
+class NSEError(Exception):
+    """NSE could not serve the request, or the request was invalid."""
+
+
+class NSEEmptyResponse(NSEError):
+    """NSE answered with {}, as it does for unknown symbols and retired endpoints."""
 
 
 class NSEClient:
@@ -51,12 +82,12 @@ class NSEClient:
         self.config = config or ServerConfig()
         self.index_config = IndexConfig()
         self._client: Optional[httpx.AsyncClient] = None
-        self._cookies: Dict[str, str] = {}
         self._headers: Dict[str, str] = {}
         self._last_cookie_refresh: float = 0
-        self._request_count: int = 0
-        self._request_window: float = time.time()
-        self._lock = asyncio.Lock()
+        self._request_times: deque = deque()
+        self._rate_lock = asyncio.Lock()
+        self._cookie_lock = asyncio.Lock()
+        self._semaphore = asyncio.Semaphore(self.config.MAX_CONCURRENT_REQUESTS)
         self._cookie_initialized: bool = False
     
     # ----------------------------------------------------------------
@@ -109,9 +140,8 @@ class NSEClient:
         
         for page_url in cookie_pages:
             try:
-                resp = await client.get(page_url, headers=html_headers, cookies=self._cookies)
+                resp = await client.get(page_url, headers=html_headers)
                 new_cookies = dict(resp.cookies)
-                self._cookies.update(new_cookies)
                 if resp.status_code == 200 and new_cookies:
                     _debug(f"Got cookies from {page_url}: {list(new_cookies.keys())}")
                     break
@@ -122,14 +152,23 @@ class NSEClient:
         
         self._last_cookie_refresh = time.time()
         self._cookie_initialized = True
-        _debug(f"Final cookies: {list(self._cookies.keys())}")
     
     async def _ensure_cookies(self) -> None:
         """Make sure we have valid cookies before making an API call."""
-        if not self._cookie_initialized:
-            await self._refresh_cookies()
-        elif time.time() - self._last_cookie_refresh > self.config.COOKIE_REFRESH_INTERVAL:
-            await self._refresh_cookies()
+        async with self._cookie_lock:
+            age = time.time() - self._last_cookie_refresh
+            if not self._cookie_initialized or age > self.config.COOKIE_REFRESH_INTERVAL:
+                await self._refresh_cookies()
+    
+    async def _throttle(self) -> None:
+        """Wait until another request fits in the rate limit window."""
+        async with self._rate_lock:
+            window = self.config.RATE_LIMIT_WINDOW
+            while self._request_times and time.monotonic() - self._request_times[0] >= window:
+                self._request_times.popleft()
+            if len(self._request_times) >= self.config.RATE_LIMIT_REQUESTS:
+                await asyncio.sleep(window - (time.monotonic() - self._request_times.popleft()))
+            self._request_times.append(time.monotonic())
     
     def _get_headers(self) -> Dict[str, str]:
         """Build browser-like request headers.
@@ -144,7 +183,7 @@ class NSEClient:
             "User-Agent": self.config.USER_AGENT,
             "Accept": "application/json, text/plain, */*",
             "Accept-Language": "en-US,en;q=0.9",
-            "Referer": "https://www.nseindia.com/",
+            "Referer": f"{self.config.NSE_BASE_URL}/",
             "X-Requested-With": "XMLHttpRequest",
             "Connection": "keep-alive",
             # NO Accept-Encoding — let NSE send uncompressed responses
@@ -155,86 +194,67 @@ class NSEClient:
     # Core request method
     # ----------------------------------------------------------------
     
+    async def _send(self, endpoint: str, params: Optional[Dict]) -> httpx.Response:
+        """Send a request, trying once more after a network or server error."""
+        client = await self._get_client()
+        for last_try in (False, True):
+            await self._throttle()
+            _debug(f"GET {endpoint}  params={params}")
+            try:
+                response = await client.get(
+                    f"{self.config.NSE_BASE_URL}{endpoint}",
+                    params=params,
+                    headers=self._get_headers(),
+                )
+            except httpx.HTTPError as exc:
+                if last_try:
+                    raise NSEError(f"Could not reach NSE ({endpoint}): {exc!r}") from exc
+            else:
+                if last_try or not (response.status_code == 429 or response.status_code >= 500):
+                    return response
+            await asyncio.sleep(self.config.RETRY_DELAY)
+    
     async def _request(
         self,
         endpoint: str,
         params: Optional[Dict] = None,
         cache_ttl: float = 1.0,
         _retry: int = 0,
-    ) -> Optional[Dict]:
-        """Make an API request with caching, cookie handling and retry logic.
+    ) -> Any:
+        """Make an API request with caching, rate limiting, cookies and retries.
         
-        Args:
-            endpoint: The API path, e.g. "/api/quote-equity"
-            params: Optional query parameters
-            cache_ttl: Number of seconds to cache the response
-            _retry: Internal retry counter (max 1 retry after cookie refresh)
-        
-        Returns:
-            Parsed JSON dict, or dict with "error" key on failure.
+        Returns the parsed JSON. Raises NSEError if NSE does not return usable
+        data, so that a failure is never mistaken for an empty result.
         """
-        # --- check cache first ---
         cached_response = api_cache.get_response(endpoint, params)
-        if cached_response:
+        if cached_response is not None:
             _debug(f"Cache hit for {endpoint}")
             return cached_response
         
-        # --- ensure we have cookies ---
         await self._ensure_cookies()
+        started = time.time()
+        async with self._semaphore:
+            response = await self._send(endpoint, params)
+        _debug(f"  -> HTTP {response.status_code}  length={len(response.content)}")
         
-        client = await self._get_client()
-        url = f"{self.config.NSE_BASE_URL}{endpoint}"
-        _debug(f"GET {url}  params={params}")
-        
-        try:
-            response = await client.get(
-                url,
-                params=params,
-                headers=self._get_headers(),
-                cookies=self._cookies,
-            )
-            _debug(f"  -> HTTP {response.status_code}  content-type={response.headers.get('content-type')}  length={len(response.content)}")
-            
-            # Accumulate any new cookies from this response
-            if response.cookies:
-                self._cookies.update(dict(response.cookies))
-            
-            if response.status_code == 200:
-                # Try parsing JSON — use response.text which handles decoding
-                body_text = response.text.strip()
-                if not body_text or body_text in ('{}', '[]', ''):
-                    _debug(f"  -> Empty or trivial body: {body_text[:50]}")
-                    return {"error": "Empty response"}
-                
-                try:
-                    import json as _json
-                    data = _json.loads(body_text)
-                except Exception as parse_err:
-                    _debug(f"  -> JSON parse failed: {parse_err}")
-                    _debug(f"  -> Body preview: {body_text[:200]}")
-                    return {"error": "Non-JSON response", "raw": body_text[:500]}
-                
-                # Cache successful response
-                api_cache.set_response(endpoint, data, params, ttl=cache_ttl)
-                return data
-            
-            elif response.status_code in (401, 403):
-                # Cookie expired or blocked — refresh and retry once
-                if _retry < 1:
-                    _debug("  -> Got 401/403, refreshing cookies and retrying ...")
+        if response.status_code in (401, 403) and _retry < 1:
+            # Cookie expired or blocked: refresh (once, if several calls hit this) and retry
+            async with self._cookie_lock:
+                if self._last_cookie_refresh <= started:
                     await self._refresh_cookies()
-                    return await self._request(endpoint, params, cache_ttl, _retry=_retry + 1)
-                else:
-                    _debug("  -> Retry exhausted after 401/403")
-                    return {"error": f"HTTP {response.status_code} after retry"}
-            
-            else:
-                _debug(f"  -> Unexpected status {response.status_code}")
-                return {"error": f"HTTP {response.status_code}"}
+            return await self._request(endpoint, params, cache_ttl, _retry=_retry + 1)
         
-        except Exception as exc:
-            _debug(f"  -> Request exception: {exc}")
-            return {"error": str(exc)}
+        if response.status_code != 200:
+            raise NSEError(f"NSE returned HTTP {response.status_code} for {endpoint}")
+        try:
+            data = json.loads(response.text)
+        except ValueError as exc:
+            raise NSEError(f"NSE returned a non-JSON response for {endpoint}") from exc
+        if data == {}:
+            raise NSEEmptyResponse(f"NSE returned an empty response for {endpoint}")
+        
+        api_cache.set_response(endpoint, data, params, ttl=cache_ttl)
+        return data
     
     # ----------------------------------------------------------------
     # Lifecycle
@@ -256,142 +276,187 @@ class NSEClient:
     #                     EQUITY DATA
     # ================================================================
     
-    async def get_quote(self, symbol: str) -> Optional[StockQuote]:
-        """Get real-time quote for a stock.
+    async def _resolve_symbol(self, symbol: str) -> Tuple[str, str, str]:
+        """Return (symbol, series, market type), raising NSEError if it is unknown.
         
-        NSE endpoint: /api/quote-equity?symbol=SYMBOL
-        The response JSON has top-level keys: info, metadata, priceInfo,
-        industryInfo, preOpenMarket, etc.
+        Most stocks trade in series EQ, but SME and trade-to-trade stocks do not.
         """
         symbol = clean_symbol(symbol)
         if not symbol:
-            return None
-        
-        # Check local cache
-        cache_key = f"quote:{symbol}"
-        cached = data_cache.get(cache_key)
-        if cached:
-            return cached
-        
+            raise NSEError("A stock symbol is required")
+        meta = await self._request(
+            QUOTE_API,
+            params={"functionName": "getMetaData", "symbol": symbol},
+            cache_ttl=self.config.CACHE_TTL_FUNDAMENTAL,
+        )
+        if not meta.get("symbol"):
+            raise NSEError(f"Unknown NSE symbol: {symbol}")
+        series = meta.get("activeSeries") or []
+        if not series:
+            raise NSEError(f"{symbol} has no actively traded series on NSE")
+        return symbol, "EQ" if "EQ" in series else series[0], meta.get("marketType") or "N"
+    
+    async def _get_symbol_data(self, symbol: str) -> Dict:
+        """Fetch the full quote page data for a stock."""
+        symbol, series, market_type = await self._resolve_symbol(symbol)
         data = await self._request(
-            "/api/quote-equity",
-            params={"symbol": symbol},
+            QUOTE_API,
+            params={
+                "functionName": "getSymbolData",
+                "marketType": market_type,
+                "series": series,
+                "symbol": symbol,
+            },
             cache_ttl=self.config.CACHE_TTL_REALTIME,
         )
+        if not data.get("equityResponse"):
+            raise NSEError(f"NSE returned no quote for {symbol}")
+        return data["equityResponse"][0]
+    
+    async def get_quote(self, symbol: str) -> StockQuote:
+        """Get real-time quote for a stock, including delivery and market depth."""
+        data = await self._get_symbol_data(symbol)
+        meta, trade = data["metaData"], data["tradeInfo"]
+        price, book = data["priceInfo"], data["orderBook"]
         
-        if not data or "error" in data:
-            return None
+        def depth(side: str) -> List[Dict]:
+            levels = [
+                {"price": book.get(f"{side}Price{i}"), "quantity": book.get(f"{side}Quantity{i}")}
+                for i in range(1, 6)
+            ]
+            return [level for level in levels if level["quantity"]]
         
-        try:
-            # NSE returns priceInfo at top level
-            price = data.get("priceInfo", {})
-            info = data.get("info", {})
-            metadata = data.get("metadata", {})
-            depth = data.get("marketDeptOrderBook", data.get("marketDepth", {}))
-            
-            quote = StockQuote(
-                symbol=symbol,
-                last_price=format_number(price.get("lastPrice")),
-                previous_close=format_number(price.get("previousClose")),
-                change=format_number(price.get("change")),
-                percent_change=format_percentage(price.get("pChange")),
-                volume=format_volume(data.get("securityWiseDP", {}).get("quantityTraded"))
-                       or format_volume(price.get("totalTradedVolume")),
-                open=format_number(price.get("open")),
-                high=format_number(price.get("intraDayHighLow", {}).get("max")),
-                low=format_number(price.get("intraDayHighLow", {}).get("min")),
-                close=format_number(price.get("close") or price.get("lastPrice")),
-                vwap=format_number(price.get("vwap")),
-                total_traded_value=format_number(price.get("totalTradedValue")),
-                total_traded_quantity=format_volume(price.get("totalTradedVolume")),
-                year_high=format_number(price.get("weekHighLow", {}).get("max")),
-                year_low=format_number(price.get("weekHighLow", {}).get("min")),
-                best_5_buy=depth.get("bid") if isinstance(depth, dict) else None,
-                best_5_sell=depth.get("ask") if isinstance(depth, dict) else None,
-                last_update_time=metadata.get("lastUpdateTime"),
-                timestamp=parse_datetime(metadata.get("lastUpdateTime")),
-            )
-            
-            data_cache.set(cache_key, quote, ttl=self.config.CACHE_TTL_REALTIME)
-            return quote
-        except Exception as exc:
-            _debug(f"get_quote parse error: {exc}")
-            return None
+        return StockQuote(
+            symbol=meta["symbol"],
+            company_name=meta.get("companyName"),
+            last_price=format_number(trade.get("lastPrice")),
+            previous_close=format_number(meta.get("previousClose")),
+            change=format_number(meta.get("change")),
+            percent_change=format_percentage(meta.get("pChange")),
+            volume=format_volume(trade.get("totalTradedVolume")),
+            open=format_number(meta.get("open")),
+            high=format_number(meta.get("dayHigh")),
+            low=format_number(meta.get("dayLow")),
+            close=format_number(meta.get("closePrice")) or None,  # 0 until the close
+            vwap=format_number(meta.get("averagePrice")),
+            total_traded_value=format_number(trade.get("totalTradedValue")),
+            total_traded_quantity=format_volume(trade.get("totalTradedVolume")),
+            delivery_quantity=format_volume(trade.get("deliveryquantity")),
+            delivery_percent=format_percentage(trade.get("deliveryToTradedQuantity")),
+            best_5_buy=depth("buy"),
+            best_5_sell=depth("sell"),
+            total_buy_quantity=format_volume(book.get("totalBuyQuantity")),
+            total_sell_quantity=format_volume(book.get("totalSellQuantity")),
+            year_high=format_number(price.get("yearHigh")),
+            year_low=format_number(price.get("yearLow")),
+            price_band=price.get("priceBand"),
+            tick_size=format_number(price.get("tickSize")),
+            last_update_time=data.get("lastUpdateTime"),
+            timestamp=parse_datetime(data.get("lastUpdateTime")),
+        )
     
     async def get_multiple_quotes(self, symbols: List[str]) -> List[StockQuote]:
-        """Get quotes for multiple stocks concurrently."""
-        tasks = [self.get_quote(s) for s in symbols]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        return [r for r in results if isinstance(r, StockQuote)]
+        """Get quotes for multiple stocks concurrently. Raises if any of them fails."""
+        return list(await asyncio.gather(*(self.get_quote(s) for s in symbols)))
     
     # ================================================================
     #                     INDEX DATA
     # ================================================================
     
     async def get_all_indices(self) -> List[IndexData]:
-        """Get data for all major indices.
+        """Get data for all indices.
         
         NSE endpoint: /api/allIndices
-        Returns JSON with key "data" containing list of index objects.
         """
-        data = await self._request(
-            "/api/allIndices",
-            cache_ttl=self.config.CACHE_TTL_INDEX,
-        )
-        
-        if not data or "error" in data:
-            return []
-        
-        indices = []
-        try:
-            for idx in data.get("data", []):
-                indices.append(IndexData(
-                    name=idx.get("index", idx.get("indexSymbol", "")),
-                    value=format_number(idx.get("last", idx.get("lastPrice"))),
-                    change=format_number(idx.get("variation")),
-                    percent_change=format_percentage(idx.get("percentChange")),
-                    previous_close=format_number(idx.get("previousClose")),
-                    open=format_number(idx.get("open")),
-                    high=format_number(idx.get("high")),
-                    low=format_number(idx.get("low")),
-                    timestamp=datetime.now(),
-                ))
-        except Exception as exc:
-            _debug(f"get_all_indices parse error: {exc}")
-        
-        return indices
+        data = await self._request("/api/allIndices", cache_ttl=self.config.CACHE_TTL_INDEX)
+        return [
+            IndexData(
+                name=idx["index"],
+                value=format_number(idx.get("last")),
+                change=format_number(idx.get("variation")),
+                percent_change=format_percentage(idx.get("percentChange")),
+                previous_close=format_number(idx.get("previousClose")),
+                open=format_number(idx.get("open")),
+                high=format_number(idx.get("high")),
+                low=format_number(idx.get("low")),
+                category=idx.get("key"),
+                advances=format_volume(idx.get("advances")),
+                declines=format_volume(idx.get("declines")),
+                # NSE sends 0 where a ratio does not apply, e.g. for INDIA VIX
+                pe_ratio=format_number(idx.get("pe")) or None,
+                pb_ratio=format_number(idx.get("pb")) or None,
+                dividend_yield=format_number(idx.get("dy")) or None,
+                timestamp=parse_datetime(f"{data.get('timestamp')}:00"),
+            )
+            for idx in data["data"]
+        ]
     
-    async def get_index_data(self, index_name: str) -> Optional[IndexData]:
+    async def get_index_data(self, index_name: str) -> IndexData:
         """Get real-time data for a specific index by filtering allIndices."""
         all_idx = await self.get_all_indices()
+        wanted = index_name.strip().upper()
         for idx in all_idx:
-            if idx.name and idx.name.upper() == index_name.upper():
+            if idx.name.upper() == wanted:
                 return idx
-        # If exact match fails, try partial
-        for idx in all_idx:
-            if idx.name and index_name.upper() in idx.name.upper():
-                return idx
-        return None
+        similar = [idx.name for idx in all_idx if wanted in idx.name.upper()][:10]
+        hint = f" Did you mean: {', '.join(similar)}?" if similar else ""
+        raise NSEError(f"Unknown NSE index: {index_name}.{hint}")
+    
+    async def get_index_constituents(self, index_name: str) -> List[Dict]:
+        """Get the stocks in an index with their current prices.
+        
+        NSE endpoint: /api/equity-stock-indices?index=NIFTY%2050
+        """
+        index = await self.get_index_data(index_name)
+        data = await self._request(
+            "/api/equity-stock-indices",
+            params={"index": index.name},
+            cache_ttl=self.config.CACHE_TTL_REALTIME,
+        )
+        return [
+            {
+                "symbol": i["symbol"],
+                "ltp": format_number(i.get("lastPrice")),
+                "change": format_number(i.get("change")),
+                "percent_change": format_percentage(i.get("pChange")),
+                "open": format_number(i.get("open")),
+                "high": format_number(i.get("dayHigh")),
+                "low": format_number(i.get("dayLow")),
+                "volume": format_volume(i.get("totalTradedVolume")),
+                "year_high": format_number(i.get("yearHigh")),
+                "year_low": format_number(i.get("yearLow")),
+            }
+            for i in data.get("data", [])
+            if i.get("symbol") != index.name  # the first row is the index itself
+        ]
     
     async def get_market_status(self) -> MarketStatusInfo:
-        """Get current market status using local time calculation.
+        """Get market status as reported by NSE, so holidays are handled.
         
-        Also tries NSE endpoint /api/marketStatus for live data.
+        NSE endpoint: /api/marketStatus
         """
-        session = get_market_session()
-        open_flag = is_market_open()
+        data = await self._request("/api/marketStatus", cache_ttl=self.config.CACHE_TTL_REALTIME)
+        states = [s for s in data["marketState"] if s.get("market") and s.get("marketStatus")]
+        equity = next((s for s in states if s["market"] == "Capital Market"), None)
+        if equity is None:
+            raise NSEError("NSE did not report an equity market status")
         
         status_map = {
-            "pre_open": MarketStatus.PRE_OPEN,
             "open": MarketStatus.OPEN,
-            "post_close": MarketStatus.POST_CLOSE,
+            "close": MarketStatus.CLOSED,
             "closed": MarketStatus.CLOSED,
+            "preopen": MarketStatus.PRE_OPEN,
         }
-        
+        key = equity["marketStatus"].lower().replace("-", "").replace(" ", "")
         return MarketStatusInfo(
             market="NSE Equity",
-            status=status_map.get(session, MarketStatus.CLOSED),
-            trading_time=datetime.now().isoformat() if open_flag else None,
+            status=status_map.get(key, MarketStatus.NO_DATA),
+            trading_time=equity.get("tradeDate"),
+            remarks=equity.get("marketStatusMessage"),
+            segments=[
+                {"market": s["market"], "status": s["marketStatus"], "trade_date": s.get("tradeDate")}
+                for s in states
+            ],
             pre_open_start="09:00:00",
             pre_open_end="09:15:00",
             market_open="09:15:00",
@@ -403,33 +468,80 @@ class NSEClient:
     #                     DERIVATIVES DATA
     # ================================================================
     
-    async def get_option_chain(self, symbol: str) -> Optional[Dict]:
-        """Get option chain data using NextApi.
+    async def get_expiry_dates(self, symbol: str) -> List[str]:
+        """Get option expiry dates, nearest first, e.g. '29-Dec-2026'."""
+        symbol = clean_symbol(symbol)
+        try:
+            data = await self._request(
+                "/api/option-chain-contract-info",
+                params={"symbol": symbol},
+                cache_ttl=self.config.CACHE_TTL_FUNDAMENTAL,
+            )
+        except NSEEmptyResponse:
+            data = {}
+        expiries = data.get("expiryDates")
+        if not expiries:
+            raise NSEError(f"No options are listed for {symbol}")
+        return sorted(expiries, key=parse_date)
+    
+    async def get_option_chain(self, symbol: str, expiry: Optional[str] = None) -> Dict:
+        """Get the option chain for one expiry (the nearest by default).
         
-        The old /api/option-chain-equities and /api/option-chain-indices endpoints
-        now return empty {}. We use NextApi instead and restructure the data.
+        NSE endpoint: /api/option-chain-v3?type=Indices&symbol=NIFTY&expiry=29-Dec-2026
+        OI and volume are in contracts, as NSE reports them.
         """
-        data = await self._get_derivatives_data(symbol)
-        if not data or "error" in data or not data.get("data"):
-            _debug(f"get_option_chain: no derivative data for {symbol}")
-            return None
+        symbol = clean_symbol(symbol)
+        expiries = await self.get_expiry_dates(symbol)
+        if expiry and expiry not in expiries:
+            raise NSEError(f"{expiry} is not an expiry for {symbol}. Use one of: {', '.join(expiries)}")
+        expiry = expiry or expiries[0]
         
-        # Restructure into option-chain-like format
-        items = data.get("data", [])
-        options = [i for i in items if "OPT" in i.get("instrumentType", "")]
-        if not options:
-            return None
+        data = await self._request(
+            "/api/option-chain-v3",
+            params={
+                "type": "Indices" if symbol in INDEX_OPTION_SYMBOLS else "Equity",
+                "symbol": symbol,
+                "expiry": expiry,
+            },
+            cache_ttl=self.config.CACHE_TTL_OPTION_CHAIN,
+        )
+        records = data.get("records") or {}
+        if not records.get("data"):
+            raise NSEError(f"NSE returned no option chain for {symbol} {expiry}")
+        
+        def side(contract: Dict) -> Dict:
+            return {
+                "ltp": format_number(contract.get("lastPrice")),
+                "change": format_number(contract.get("change")),
+                "oi": format_volume(contract.get("openInterest")) or 0,
+                "change_in_oi": format_volume(contract.get("changeinOpenInterest")) or 0,
+                "volume": format_volume(contract.get("totalTradedVolume")) or 0,
+                "iv": format_number(contract.get("impliedVolatility")) or None,  # 0 = not available
+                "bid_price": format_number(contract.get("buyPrice1")),
+                "bid_quantity": format_volume(contract.get("buyQuantity1")),
+                "ask_price": format_number(contract.get("sellPrice1")),
+                "ask_quantity": format_volume(contract.get("sellQuantity1")),
+            }
+        
+        strikes = []
+        for row in records["data"]:
+            strike: Dict[str, Any] = {"strike_price": format_number(row["strikePrice"])}
+            # NSE pads missing contracts with an all-zero entry
+            for key in ("CE", "PE"):
+                if (row.get(key) or {}).get("strikePrice"):
+                    strike[key.lower()] = side(row[key])
+            strikes.append(strike)
         
         return {
-            "records": {
-                "data": options,
-                "expiryDates": list(set(i.get("expiryDate", "") for i in options)),
-                "strikePrices": sorted(set(format_number(str(i.get("strikePrice", "")).strip()) for i in options if i.get("strikePrice"))),
-                "timestamp": data.get("timestamp", ""),
-            }
+            "symbol": symbol,
+            "underlying_value": format_number(records.get("underlyingValue")),
+            "expiry": expiry,
+            "expiry_dates": expiries,
+            "timestamp": records.get("timestamp"),
+            "strikes": sorted(strikes, key=lambda s: s["strike_price"]),
         }
     
-    async def _get_derivatives_data(self, symbol: str) -> Optional[Dict]:
+    async def _get_derivatives_data(self, symbol: str) -> Dict:
         """Fetch derivatives data using NSE's NextApi.
         
         NSE has migrated derivative data to a new internal API:
@@ -437,11 +549,14 @@ class NSEClient:
         
         The old /api/quote-derivative endpoint returns empty stocks[] arrays.
         """
-        return await self._request(
-            "/api/NextApi/apiClient/GetQuoteApi",
+        data = await self._request(
+            QUOTE_API,
             params={"functionName": "getSymbolDerivativesData", "symbol": clean_symbol(symbol)},
             cache_ttl=self.config.CACHE_TTL_REALTIME,
         )
+        if not data.get("data"):
+            raise NSEError(f"No futures or options are listed for {symbol}")
+        return data
     
     async def get_futures_data(
         self,
@@ -458,39 +573,33 @@ class NSEClient:
         
         data = await self._get_derivatives_data(symbol)
         
-        if not data or "error" in data:
-            return []
+        for item in data.get("data", []):
+            inst_type = item.get("instrumentType", "")
         
-        try:
-            for item in data.get("data", []):
-                inst_type = item.get("instrumentType", "")
-                
-                # Filter only futures (FUTSTK, FUTIDX)
-                if "FUT" not in inst_type:
-                    continue
-                
-                if expiry and item.get("expiryDate") != expiry:
-                    continue
-                
-                futures_list.append(FuturesData(
-                    symbol=symbol,
-                    instrument_type=inst_type,
-                    expiry_date=item.get("expiryDate", ""),
-                    last_price=format_number(item.get("lastPrice")),
-                    change=format_number(item.get("change")),
-                    percent_change=format_percentage(item.get("pchange")),
-                    previous_close=format_number(item.get("prevClose")),
-                    open=format_number(item.get("openPrice")),
-                    high=format_number(item.get("highPrice")),
-                    low=format_number(item.get("lowPrice")),
-                    volume=format_volume(item.get("totalTradedVolume")) or 0,
-                    oi=format_volume(item.get("openInterest")) or 0,
-                    oi_change=format_volume(item.get("changeinOpenInterest")) or 0,
-                    total_traded_value=format_number(item.get("totalTurnover")) or 0.0,
-                    timestamp=datetime.now(),
-                ))
-        except Exception as exc:
-            _debug(f"get_futures_data parse error: {exc}")
+            # Filter only futures (FUTSTK, FUTIDX)
+            if "FUT" not in inst_type:
+                continue
+        
+            if expiry and item.get("expiryDate") != expiry:
+                continue
+        
+            futures_list.append(FuturesData(
+                symbol=symbol,
+                instrument_type=inst_type,
+                expiry_date=item.get("expiryDate", ""),
+                last_price=format_number(item.get("lastPrice")),
+                change=format_number(item.get("change")),
+                percent_change=format_percentage(item.get("pchange")),
+                previous_close=format_number(item.get("prevClose")),
+                open=format_number(item.get("openPrice")),
+                high=format_number(item.get("highPrice")),
+                low=format_number(item.get("lowPrice")),
+                volume=format_volume(item.get("totalTradedVolume")) or 0,
+                oi=format_volume(item.get("openInterest")) or 0,
+                oi_change=format_volume(item.get("changeinOpenInterest")) or 0,
+                total_traded_value=format_number(item.get("totalTurnover")) or 0.0,
+                timestamp=parse_datetime(data.get("timestamp")),
+            ))
         
         return futures_list
     
@@ -507,47 +616,41 @@ class NSEClient:
         
         data = await self._get_derivatives_data(symbol)
         
-        if not data or "error" in data:
-            return []
+        for item in data.get("data", []):
+            inst_type = item.get("instrumentType", "")
         
-        try:
-            for item in data.get("data", []):
-                inst_type = item.get("instrumentType", "")
-                
-                # Filter only options (OPTSTK, OPTIDX)
-                if "OPT" not in inst_type:
-                    continue
-                
-                if expiry and item.get("expiryDate") != expiry:
-                    continue
-                sp = format_number(str(item.get("strikePrice", "")).strip())
-                if strike and sp != strike:
-                    continue
-                opt_t = item.get("optionType", "")
-                if option_type and opt_t != option_type:
-                    continue
-                
-                options_list.append(OptionsData(
-                    symbol=symbol,
-                    instrument_type=inst_type,
-                    expiry_date=item.get("expiryDate", ""),
-                    strike_price=sp or 0.0,
-                    option_type=opt_t,
-                    last_price=format_number(item.get("lastPrice")),
-                    change=format_number(item.get("change")),
-                    percent_change=format_percentage(item.get("pchange")),
-                    previous_close=format_number(item.get("prevClose")),
-                    open=format_number(item.get("openPrice")),
-                    high=format_number(item.get("highPrice")),
-                    low=format_number(item.get("lowPrice")),
-                    volume=format_volume(item.get("totalTradedVolume")) or 0,
-                    oi=format_volume(item.get("openInterest")) or 0,
-                    oi_change=format_volume(item.get("changeinOpenInterest")) or 0,
-                    total_traded_value=format_number(item.get("totalTurnover")) or 0.0,
-                    timestamp=datetime.now(),
-                ))
-        except Exception as exc:
-            _debug(f"get_options_data parse error: {exc}")
+            # Filter only options (OPTSTK, OPTIDX)
+            if "OPT" not in inst_type:
+                continue
+        
+            if expiry and item.get("expiryDate") != expiry:
+                continue
+            sp = format_number(str(item.get("strikePrice", "")).strip())
+            if strike and sp != strike:
+                continue
+            opt_t = item.get("optionType", "")
+            if option_type and opt_t != option_type:
+                continue
+        
+            options_list.append(OptionsData(
+                symbol=symbol,
+                instrument_type=inst_type,
+                expiry_date=item.get("expiryDate", ""),
+                strike_price=sp or 0.0,
+                option_type=opt_t,
+                last_price=format_number(item.get("lastPrice")),
+                change=format_number(item.get("change")),
+                percent_change=format_percentage(item.get("pchange")),
+                previous_close=format_number(item.get("prevClose")),
+                open=format_number(item.get("openPrice")),
+                high=format_number(item.get("highPrice")),
+                low=format_number(item.get("lowPrice")),
+                volume=format_volume(item.get("totalTradedVolume")) or 0,
+                oi=format_volume(item.get("openInterest")) or 0,
+                oi_change=format_volume(item.get("changeinOpenInterest")) or 0,
+                total_traded_value=format_number(item.get("totalTurnover")) or 0.0,
+                timestamp=parse_datetime(data.get("timestamp")),
+            ))
         
         return options_list
     
@@ -568,6 +671,47 @@ class NSEClient:
     #                     HISTORICAL DATA
     # ================================================================
     
+    async def _get_history(
+        self,
+        endpoint: str,
+        params: Dict[str, str],
+        start_date: Optional[Union[str, date]],
+        end_date: Optional[Union[str, date]],
+        days: Optional[int],
+    ) -> List[Dict]:
+        """Fetch raw history rows for a date range, one window at a time."""
+        def to_date(value: Union[str, date]) -> date:
+            parsed = parse_date(value) if isinstance(value, str) else value
+            if parsed is None:
+                raise NSEError(f"Invalid date: {value}. Use YYYY-MM-DD or DD-MM-YYYY")
+            return parsed
+
+        end = to_date(end_date) if end_date else get_nse_time().date()
+        if start_date:
+            start = to_date(start_date)
+        else:
+            start = end - timedelta(days=days or self.config.DEFAULT_HISTORICAL_DAYS)
+        if start > end:
+            raise NSEError(f"Start date {start} is after end date {end}")
+        if (end - start).days > self.config.MAX_HISTORICAL_DAYS:
+            raise NSEError(f"At most {self.config.MAX_HISTORICAL_DAYS} days of history per request")
+
+        rows: List[Dict] = []
+        while start <= end:
+            window_end = min(start + timedelta(days=HISTORY_WINDOW_DAYS - 1), end)
+            data = await self._request(
+                endpoint,
+                params={
+                    **params,
+                    "from": start.strftime("%d-%m-%Y"),
+                    "to": window_end.strftime("%d-%m-%Y"),
+                },
+                cache_ttl=self.config.CACHE_TTL_HISTORICAL,
+            )
+            rows.extend(data.get("data") or [])
+            start = window_end + timedelta(days=1)
+        return rows
+
     async def get_historical_data(
         self,
         symbol: str,
@@ -575,179 +719,80 @@ class NSEClient:
         end_date: Optional[Union[str, date]] = None,
         days: Optional[int] = None,
     ) -> List[HistoricalData]:
-        """Get historical price data for a stock.
-        
-        NSE endpoint: /api/historical/cm/equity?symbol=SYM&series=[EQ]&from=DD-MM-YYYY&to=DD-MM-YYYY
+        """Get daily price history for a stock, oldest first.
+
+        NSE endpoint: /api/historicalOR/cm/equity?symbol=SYM&series=["EQ"]&from=DD-MM-YYYY&to=DD-MM-YYYY
         """
-        symbol = clean_symbol(symbol)
-        
-        cache_key = f"historical:{symbol}:{start_date}:{end_date}:{days}"
-        cached = historical_cache.get(cache_key)
-        if cached:
-            return cached
-        
-        # Build date range
-        if days:
-            end = date.today()
-            start = end - timedelta(days=days)
-        else:
-            if isinstance(end_date, str):
-                end = parse_date(end_date) or date.today()
-            else:
-                end = end_date or date.today()
-            if isinstance(start_date, str):
-                start = parse_date(start_date) or (end - timedelta(days=30))
-            else:
-                start = start_date or (end - timedelta(days=30))
-        
-        from_str = start.strftime("%d-%m-%Y")
-        to_str = end.strftime("%d-%m-%Y")
-        
-        data = await self._request(
-            "/api/historical/cm/equity",
-            params={
-                "symbol": symbol,
-                "series": '["EQ"]',
-                "from": from_str,
-                "to": to_str,
-            },
-            cache_ttl=self.config.CACHE_TTL_HISTORICAL,
+        symbol, series, _ = await self._resolve_symbol(symbol)
+        rows = await self._get_history(
+            "/api/historicalOR/cm/equity",
+            {"symbol": symbol, "series": json.dumps([series])},
+            start_date, end_date, days,
         )
-        
-        if not data or "error" in data:
-            return []
-        
-        historical_data: List[HistoricalData] = []
-        try:
-            for item in data.get("data", []):
-                # NSE uses keys like: CH_SYMBOL, CH_TIMESTAMP, CH_OPENING_PRICE, etc.
-                # or sometimes: SYMBOL, DATE, OPEN, HIGH, LOW, CLOSE
-                hist = HistoricalData(
-                    symbol=symbol,
-                    date=(
-                        parse_date(item.get("CH_TIMESTAMP"))
-                        or parse_date(item.get("mTIMESTAMP"))
-                        or parse_date(item.get("DATE"))
-                        or date.today()
-                    ),
-                    open=(
-                        format_number(item.get("CH_OPENING_PRICE"))
-                        or format_number(item.get("OPEN"))
-                        or 0.0
-                    ),
-                    high=(
-                        format_number(item.get("CH_TRADE_HIGH_PRICE"))
-                        or format_number(item.get("HIGH"))
-                        or 0.0
-                    ),
-                    low=(
-                        format_number(item.get("CH_TRADE_LOW_PRICE"))
-                        or format_number(item.get("LOW"))
-                        or 0.0
-                    ),
-                    close=(
-                        format_number(item.get("CH_CLOSING_PRICE"))
-                        or format_number(item.get("CLOSE"))
-                        or 0.0
-                    ),
-                    volume=(
-                        format_volume(item.get("CH_TOT_TRADED_QTY"))
-                        or format_volume(item.get("VOLUME"))
-                        or 0
-                    ),
-                    vwap=format_number(item.get("VWAP") or item.get("CH_TOT_TRADED_VAL")),
-                    total_traded_value=format_number(item.get("CH_TOT_TRADED_VAL")),
-                )
-                historical_data.append(hist)
-            
-            if historical_data:
-                historical_cache.set(cache_key, historical_data)
-        except Exception as exc:
-            _debug(f"get_historical_data parse error: {exc}")
-        
-        return historical_data
-    
+        history = [
+            HistoricalData(
+                symbol=symbol,
+                date=parse_date(item["CH_TIMESTAMP"]),
+                open=format_number(item.get("CH_OPENING_PRICE")),
+                high=format_number(item.get("CH_TRADE_HIGH_PRICE")),
+                low=format_number(item.get("CH_TRADE_LOW_PRICE")),
+                close=format_number(item.get("CH_CLOSING_PRICE")),
+                volume=format_volume(item.get("CH_TOT_TRADED_QTY")),
+                vwap=format_number(item.get("VWAP")),
+                total_traded_value=format_number(item.get("CH_TOT_TRADED_VAL")),
+                number_of_trades=format_volume(item.get("CH_TOTAL_TRADES")),
+            )
+            for item in rows
+        ]
+        return sorted(history, key=lambda h: h.date)
+
     async def get_historical_index_data(
         self,
         index_name: str,
-        days: Optional[int] = 30,
+        days: Optional[int] = None,
+        start_date: Optional[Union[str, date]] = None,
+        end_date: Optional[Union[str, date]] = None,
     ) -> List[HistoricalData]:
-        """Get historical index data.
-        
-        NSE endpoint: /api/historical/indicesHistory?indexType=INDEX&from=DD-MM-YYYY&to=DD-MM-YYYY
+        """Get daily history for an index, oldest first.
+
+        NSE endpoint: /api/historicalOR/indicesHistory?indexType=INDEX&from=DD-MM-YYYY&to=DD-MM-YYYY
         """
-        end = date.today()
-        start = end - timedelta(days=days or 30)
-        
-        data = await self._request(
-            "/api/historical/indicesHistory",
-            params={
-                "indexType": index_name,
-                "from": start.strftime("%d-%m-%Y"),
-                "to": end.strftime("%d-%m-%Y"),
-            },
-            cache_ttl=self.config.CACHE_TTL_HISTORICAL,
+        name = (await self.get_index_data(index_name)).name
+        rows = await self._get_history(
+            "/api/historicalOR/indicesHistory", {"indexType": name}, start_date, end_date, days
         )
-        
-        if not data or "error" in data:
-            return []
-        
-        historical_data: List[HistoricalData] = []
-        try:
-            for item in data.get("data", {}).get("indexCloseOnlineRecords", []):
-                historical_data.append(HistoricalData(
-                    symbol=index_name,
-                    date=parse_date(item.get("EOD_TIMESTAMP")) or date.today(),
-                    open=format_number(item.get("EOD_OPEN_INDEX_VAL")) or 0.0,
-                    high=format_number(item.get("EOD_HIGH_INDEX_VAL")) or 0.0,
-                    low=format_number(item.get("EOD_LOW_INDEX_VAL")) or 0.0,
-                    close=format_number(item.get("EOD_CLOSE_INDEX_VAL")) or 0.0,
-                    volume=0,
-                ))
-        except Exception as exc:
-            _debug(f"get_historical_index_data parse error: {exc}")
-        
-        return historical_data
-    
+        history = [
+            HistoricalData(
+                symbol=name,
+                date=parse_date(item["EOD_TIMESTAMP"]),
+                open=format_number(item.get("EOD_OPEN_INDEX_VAL")),
+                high=format_number(item.get("EOD_HIGH_INDEX_VAL")),
+                low=format_number(item.get("EOD_LOW_INDEX_VAL")),
+                close=format_number(item.get("EOD_CLOSE_INDEX_VAL")),
+                volume=format_volume(item.get("HIT_TRADED_QTY")),
+            )
+            for item in rows
+        ]
+        return sorted(history, key=lambda h: h.date)
+
     # ================================================================
     #                     COMPANY DATA
     # ================================================================
-    
-    async def get_company_info(self, symbol: str) -> Optional[CompanyInfo]:
-        """Get company information.
-        
-        NSE endpoint: /api/quote-equity?symbol=SYMBOL
-        Company info is embedded in the quote response under 'info' and 'metadata'.
-        """
-        symbol = clean_symbol(symbol)
-        
-        data = await self._request(
-            "/api/quote-equity",
-            params={"symbol": symbol},
-            cache_ttl=self.config.CACHE_TTL_FUNDAMENTAL,
+
+    async def get_company_info(self, symbol: str) -> CompanyInfo:
+        """Get company information."""
+        data = await self._get_symbol_data(symbol)
+        meta, info = data["metaData"], data["secInfo"]
+        return CompanyInfo(
+            symbol=meta["symbol"],
+            company_name=meta.get("companyName"),
+            industry=info.get("basicIndustry"),
+            sector=info.get("sector"),
+            listing_date=(info.get("listingDate") or "").split(" ")[0] or None,
+            isin=meta.get("isinCode"),
+            face_value=format_number(data["tradeInfo"].get("faceValue")),
         )
-        
-        if not data or "error" in data:
-            return None
-        
-        try:
-            info = data.get("info", {})
-            metadata = data.get("metadata", {})
-            industry_info = data.get("industryInfo", {})
-            
-            return CompanyInfo(
-                symbol=symbol,
-                company_name=info.get("companyName", metadata.get("companyName", "")),
-                industry=industry_info.get("industry", info.get("industry", "")),
-                sector=industry_info.get("sector", info.get("sector", "")),
-                listing_date=metadata.get("listingDate"),
-                isin=metadata.get("isin") or info.get("isin"),
-                face_value=format_number(metadata.get("faceValue")),
-            )
-        except Exception as exc:
-            _debug(f"get_company_info parse error: {exc}")
-            return None
-    
+
     async def get_corporate_actions(
         self,
         symbol: str,
@@ -755,362 +800,291 @@ class NSEClient:
         to_date: Optional[str] = None,
     ) -> List[CorporateAction]:
         """Get corporate actions for a symbol.
-        
+
         NSE endpoint: /api/corporates-corporateActions?index=equities&symbol=SYMBOL
         """
-        symbol = clean_symbol(symbol)
-        
-        params: Dict[str, Any] = {"index": "equities", "symbol": symbol}
+        symbol, _, _ = await self._resolve_symbol(symbol)
+        params = {"index": "equities", "symbol": symbol}
         if from_date:
             params["from_date"] = from_date
         if to_date:
             params["to_date"] = to_date
-        
-        data = await self._request(
+
+        def day(value: Optional[str]) -> Optional[str]:
+            return None if value == "-" else value
+
+        items = await self._request(
             "/api/corporates-corporateActions",
             params=params,
             cache_ttl=self.config.CACHE_TTL_FUNDAMENTAL,
         )
-        
-        if not data or "error" in data:
-            return []
-        
-        actions: List[CorporateAction] = []
-        try:
-            items = data if isinstance(data, list) else data.get("data", data.get("records", []))
-            if not isinstance(items, list):
-                items = []
-            
-            for item in items:
-                actions.append(CorporateAction(
-                    symbol=symbol,
-                    company_name=item.get("comp", item.get("companyName", "")),
-                    purpose=item.get("subject", item.get("purpose", "")),
-                    ex_date=item.get("exdt", item.get("exDate")),
-                    record_date=item.get("recdt", item.get("recordDate")),
-                    bc_start_date=item.get("bcStrtDt", item.get("bcStartDate")),
-                    bc_end_date=item.get("bcEndDt", item.get("bcEndDate")),
-                ))
-        except Exception as exc:
-            _debug(f"get_corporate_actions parse error: {exc}")
-        
-        return actions
-    
+        return [
+            CorporateAction(
+                symbol=symbol,
+                company_name=item.get("comp"),
+                purpose=item.get("subject"),
+                ex_date=day(item.get("exDate")),
+                record_date=day(item.get("recDate")),
+                bc_start_date=day(item.get("bcStartDate")),
+                bc_end_date=day(item.get("bcEndDate")),
+            )
+            for item in items
+        ]
+
     # ================================================================
-    #                     MARKET DATA (Gainers / Losers / Active)
+    #                     MARKET DATA (Movers / Breadth / Deals)
     # ================================================================
-    
-    async def get_gainers_losers(self, index_name: str = "gainers") -> Optional[Dict]:
-        """Get raw gainers & losers data.
-        
-        NSE endpoint: /api/live-analysis-variations?index=gainers
-        Returns JSON with keys: NIFTY, BANKNIFTY, FOSec, allSec, etc.
-        Each key has a 'data' list of stocks.
-        """
+
+    async def _get_movers(self, kind: str, limit: int, index: str) -> List[Dict]:
+        """NSE endpoint: /api/live-analysis-variations?index=gainers (or 'loosers')."""
+        group = MOVER_GROUPS.get(index.strip().upper())
+        if group is None:
+            raise NSEError(f"Unknown group: {index}. Use one of: {', '.join(MOVER_GROUPS)}")
         data = await self._request(
             "/api/live-analysis-variations",
-            params={"index": index_name},
+            params={"index": kind},
             cache_ttl=self.config.CACHE_TTL_REALTIME,
         )
-        if not data or "error" in data or (isinstance(data.get("data"), str)):
-            return None
-        return data
-    
-    async def get_top_gainers(self, limit: int = 10) -> List[Dict]:
-        """Get top gaining stocks."""
-        data = await self.get_gainers_losers()
-        if not data:
-            return []
-        try:
-            # Response has keys like NIFTY, BANKNIFTY, allSec etc, each with 'data' list
-            # Try NIFTY first, then allSec
-            gainers = []
-            for key in ("NIFTY", "allSec", "FOSec"):
-                sub = data.get(key, {})
-                if isinstance(sub, dict) and "data" in sub:
-                    gainers = sub["data"]
-                    break
-            
-            if not gainers:
-                return []
-            
-            # Sort by net_price (percent change) descending
-            gainers = sorted(
-                gainers,
-                key=lambda x: float(x.get("net_price", x.get("pChange", 0))),
-                reverse=True,
-            )
-            return [
-                {
-                    "symbol": g.get("symbol"),
-                    "ltp": format_number(g.get("ltp", g.get("lastPrice"))),
-                    "change": format_number(g.get("ltp", 0)) - format_number(g.get("prev_price", 0)) if g.get("prev_price") else format_number(g.get("change")),
-                    "percent_change": format_percentage(g.get("net_price", g.get("pChange"))),
-                    "volume": format_volume(g.get("trade_quantity", g.get("totalTradedVolume"))),
-                }
-                for g in gainers[:limit]
-            ]
-        except Exception as exc:
-            _debug(f"get_top_gainers parse error: {exc}")
-        return []
-    
-    async def get_top_losers(self, limit: int = 10) -> List[Dict]:
-        """Get top losing stocks."""
-        data = await self.get_gainers_losers()
-        if not data:
-            return []
-        try:
-            losers = []
-            for key in ("NIFTY", "allSec", "FOSec"):
-                sub = data.get(key, {})
-                if isinstance(sub, dict) and "data" in sub:
-                    losers = sub["data"]
-                    break
-            
-            if not losers:
-                return []
-            
-            # Sort by net_price ascending (most negative first)
-            losers = sorted(
-                losers,
-                key=lambda x: float(x.get("net_price", x.get("pChange", 0))),
-            )
-            return [
-                {
-                    "symbol": l.get("symbol"),
-                    "ltp": format_number(l.get("ltp", l.get("lastPrice"))),
-                    "change": format_number(l.get("ltp", 0)) - format_number(l.get("prev_price", 0)) if l.get("prev_price") else format_number(l.get("change")),
-                    "percent_change": format_percentage(l.get("net_price", l.get("pChange"))),
-                    "volume": format_volume(l.get("trade_quantity", l.get("totalTradedVolume"))),
-                }
-                for l in losers[:limit]
-            ]
-        except Exception as exc:
-            _debug(f"get_top_losers parse error: {exc}")
-        return []
-    
-    async def get_most_active(self, limit: int = 10) -> List[Dict]:
-        """Get most active stocks by volume.
-        
-        NSE endpoint: /api/equity-stockIndices?index=NIFTY%2050
-        Falls back to equity-stockIndices data sorted by volume.
+        movers = [
+            {
+                "symbol": item["symbol"],
+                "ltp": format_number(item["ltp"]),
+                "change": format_number(item["ltp"] - item["prev_price"]),
+                "percent_change": format_percentage(item["perChange"]),
+                "volume": format_volume(item.get("trade_quantity")),
+            }
+            for item in data[group]["data"]
+        ]
+        if kind == "gainers":
+            gainers = [m for m in movers if m["percent_change"] > 0]
+            return sorted(gainers, key=lambda m: m["percent_change"], reverse=True)[:limit]
+        losers = [m for m in movers if m["percent_change"] < 0]
+        return sorted(losers, key=lambda m: m["percent_change"])[:limit]
+
+    async def get_top_gainers(self, limit: int = 10, index: str = "NIFTY 50") -> List[Dict]:
+        """Get top gaining stocks in a group from MOVER_GROUPS. NSE lists at most 20."""
+        return await self._get_movers("gainers", limit, index)
+
+    async def get_top_losers(self, limit: int = 10, index: str = "NIFTY 50") -> List[Dict]:
+        """Get top losing stocks in a group from MOVER_GROUPS. NSE lists at most 20."""
+        return await self._get_movers("loosers", limit, index)  # NSE's spelling
+
+    async def get_most_active(self, limit: int = 10, by: str = "volume") -> List[Dict]:
+        """Get the most active NSE stocks by 'volume' or 'value'.
+
+        NSE endpoint: /api/live-analysis-most-active-securities?index=volume
+        """
+        if by not in ("volume", "value"):
+            raise NSEError("'by' must be 'volume' or 'value'")
+        data = await self._request(
+            "/api/live-analysis-most-active-securities",
+            params={"index": by},
+            cache_ttl=self.config.CACHE_TTL_REALTIME,
+        )
+        return [
+            {
+                "symbol": a["symbol"],
+                "ltp": format_number(a.get("lastPrice")),
+                "percent_change": format_percentage(a.get("pChange")),
+                "volume": format_volume(a.get("totalTradedVolumecsv")),
+                "turnover": format_number(a.get("totalTradedValuecsv")),
+            }
+            for a in data["data"][:limit]
+        ]
+
+    async def get_advances_declines(self) -> Dict:
+        """Get live market breadth across all traded securities, including bonds.
+
+        NSE endpoint: /api/live-analysis-advance
         """
         data = await self._request(
-            "/api/equity-stockIndices",
-            params={"index": "NIFTY 50"},
-            cache_ttl=self.config.CACHE_TTL_REALTIME,
+            "/api/live-analysis-advance", cache_ttl=self.config.CACHE_TTL_REALTIME
         )
-        
-        if not data or "error" in data:
-            return []
-        
-        try:
-            items = data.get("data", [])
-            if not isinstance(items, list):
-                items = []
-            # Skip the first item which is the index itself
-            stocks = [i for i in items if i.get("symbol") != "NIFTY 50"]
-            # Sort by volume descending
-            stocks = sorted(
-                stocks,
-                key=lambda x: float(x.get("totalTradedVolume", 0)),
-                reverse=True,
-            )
-            return [
+        count = data["advance"]["count"]
+        return {
+            "advances": count["Advances"],
+            "declines": count["Declines"],
+            "unchanged": count["Unchange"],
+            "total": count["Total"],
+            "timestamp": data.get("timestamp"),
+        }
+
+    async def get_52week_high_low(self, kind: str = "high") -> List[Dict]:
+        """Get stocks that hit a new 52-week 'high' or 'low' today."""
+        if kind not in ("high", "low"):
+            raise NSEError("'kind' must be 'high' or 'low'")
+        data = await self._request(
+            f"/api/live-analysis-data-52week{kind}stock", cache_ttl=self.config.CACHE_TTL_REALTIME
+        )
+        return [
+            {
+                "symbol": item["symbol"],
+                "company_name": item.get("comapnyName"),  # NSE's spelling
+                "ltp": format_number(item.get("ltp")),
+                "percent_change": format_percentage(item.get("pChange")),
+                "new_level": format_number(item.get("new52WHL")),
+                "previous_level": format_number(item.get("prev52WHL")),
+                "previous_level_date": item.get("prevHLDate"),
+            }
+            for item in data["data"]
+        ]
+
+    async def get_large_deals(self, kind: str, symbol: Optional[str] = None) -> Dict:
+        """Get the latest session's 'bulk' or 'block' deals, optionally for one stock.
+
+        NSE endpoint: /api/snapshot-capital-market-largedeal
+        """
+        if kind not in ("bulk", "block"):
+            raise NSEError("'kind' must be 'bulk' or 'block'")
+        data = await self._request("/api/snapshot-capital-market-largedeal", cache_ttl=60.0)
+        symbol = clean_symbol(symbol)
+        return {
+            "as_on_date": data.get("as_on_date"),
+            "deals": [
                 {
-                    "symbol": a.get("symbol"),
-                    "ltp": format_number(a.get("lastPrice")),
-                    "volume": format_volume(a.get("totalTradedVolume")),
-                    "turnover": format_number(a.get("totalTradedValue")),
-                    "percent_change": format_percentage(a.get("pChange")),
+                    "symbol": d["symbol"],
+                    "company_name": d.get("name"),
+                    "client": d.get("clientName"),
+                    "side": d.get("buySell"),
+                    "quantity": format_volume(d.get("qty")),
+                    "price": format_number(d.get("watp")),
                 }
-                for a in stocks[:limit]
-            ]
-        except Exception as exc:
-            _debug(f"get_most_active parse error: {exc}")
-        return []
-    
-    async def get_advances_declines(self) -> Dict:
-        """Get market advances and declines."""
+                for d in data[f"{kind.upper()}_DEALS_DATA"]
+                if not symbol or d["symbol"] == symbol
+            ],
+        }
+
+    async def get_pre_open_data(self, limit: int = 50) -> List[Dict]:
+        """Get pre-open session results, largest turnover first.
+
+        NSE endpoint: /api/market-data-pre-open?key=ALL
+        """
         data = await self._request(
             "/api/market-data-pre-open",
             params={"key": "ALL"},
             cache_ttl=self.config.CACHE_TTL_REALTIME,
         )
-        
-        if not data or "error" in data:
-            return {}
-        
-        try:
-            adv = sum(1 for d in data.get("data", [])
-                      if float(d.get("metadata", {}).get("pChange", 0)) > 0)
-            dec = sum(1 for d in data.get("data", [])
-                      if float(d.get("metadata", {}).get("pChange", 0)) < 0)
-            unc = sum(1 for d in data.get("data", [])
-                      if float(d.get("metadata", {}).get("pChange", 0)) == 0)
-            return {
-                "advances": adv,
-                "declines": dec,
-                "unchanged": unc,
-                "total": adv + dec + unc,
+        stocks = sorted(
+            (item["metadata"] for item in data["data"]),
+            key=lambda m: m.get("totalTurnover") or 0,
+            reverse=True,
+        )
+        return [
+            {
+                "symbol": m["symbol"],
+                "iep": format_number(m.get("iep")),
+                "change": format_number(m.get("change")),
+                "percent_change": format_percentage(m.get("pChange")),
+                "previous_close": format_number(m.get("previousClose")),
+                "quantity": format_volume(m.get("finalQuantity")),
+                "turnover": format_number(m.get("totalTurnover")),
             }
-        except Exception as exc:
-            _debug(f"get_advances_declines parse error: {exc}")
-            return {}
-    
-    # ================================================================
-    #                     MUTUAL FUND DATA
-    # ================================================================
-    
-    async def get_mf_nav(self, scheme_code: str) -> Optional[MutualFundData]:
-        """Get mutual fund NAV data."""
+            for m in stocks[:limit]
+        ]
+
+    async def get_fii_dii_activity(self) -> List[Dict]:
+        """Get FII and DII cash market activity for the latest session, in INR crore."""
+        data = await self._request("/api/fiidiiTradeReact", cache_ttl=60.0)
+        return [
+            {
+                "category": item["category"],
+                "date": item.get("date"),
+                "buy_value": format_number(item.get("buyValue")),
+                "sell_value": format_number(item.get("sellValue")),
+                "net_value": format_number(item.get("netValue")),
+            }
+            for item in data
+        ]
+
+    async def get_trading_holidays(self) -> List[Dict]:
+        """Get this year's equity market holidays."""
         data = await self._request(
-            "/api/mutual-fund-data",
-            params={"scheme": scheme_code},
-            cache_ttl=300.0,
+            "/api/holiday-master",
+            params={"type": "trading"},
+            cache_ttl=self.config.CACHE_TTL_FUNDAMENTAL,
         )
-        
-        if not data or "error" in data:
-            return None
-        
-        try:
-            return MutualFundData(
-                scheme_name=data.get("schemeName", ""),
-                scheme_code=scheme_code,
-                nav=format_number(data.get("nav")) or 0.0,
-                nav_date=data.get("navDate", ""),
-                previous_nav=format_number(data.get("previousNav")),
-                change=calculate_change(
-                    format_number(data.get("nav", 0)) or 0.0,
-                    format_number(data.get("previousNav", 0)) or 0.0,
-                ),
-                percent_change=format_percentage(data.get("pChange")),
-            )
-        except Exception as exc:
-            _debug(f"get_mf_nav parse error: {exc}")
-            return None
-    
-    async def get_mf_schemes(self, fund_house: Optional[str] = None) -> List[Dict]:
-        """Get list of ETF/Mutual fund data available on NSE.
-        
+        return [
+            {"date": h["tradingDate"], "day": h["weekDay"], "description": h["description"]}
+            for h in data["CM"]
+        ]
+
+    # ================================================================
+    #                     ETF DATA
+    # ================================================================
+
+    async def get_etfs(self, query: Optional[str] = None) -> List[Dict]:
+        """Get ETFs listed on NSE, optionally filtered by symbol or underlying asset.
+
         NSE endpoint: /api/etf
-        Note: NSE does not expose a full MF scheme list. We use the ETF endpoint instead.
         """
-        data = await self._request(
-            "/api/etf",
-            cache_ttl=3600.0,
-        )
-        
-        if not data or "error" in data:
-            return []
-        
-        try:
-            if isinstance(data, list):
-                results = data
-            else:
-                results = data.get("data", data.get("records", []))
-            if not isinstance(results, list):
-                results = []
-            if fund_house:
-                fh = fund_house.upper()
-                results = [r for r in results if fh in str(r).upper()]
-            return results
-        except Exception as exc:
-            _debug(f"get_mf_schemes parse error: {exc}")
-            return []
-    
+        data = await self._request("/api/etf", cache_ttl=60.0)
+        wanted = (query or "").strip().upper()
+        return [
+            {
+                "symbol": e["symbol"],
+                "underlying": e.get("assets"),
+                "ltp": format_number(e.get("ltP")),
+                "change": format_number(e.get("chn")),
+                "percent_change": format_percentage(e.get("per")),
+                "nav": format_number(e.get("nav")),
+                "volume": format_volume(e.get("qty")),
+            }
+            for e in data["data"]
+            if wanted in f"{e['symbol']} {e.get('assets')}".upper()
+        ]
+
     # ================================================================
     #                     CURRENCY DATA
     # ================================================================
-    
-    async def get_currency_rate(self, pair: str = "USDINR") -> Optional[CurrencyData]:
-        """Get currency exchange rate.
-        
-        NSE exposes live currency data through the /api/marketStatus endpoint
-        under the 'currencyfuture' market entry.
+
+    async def get_currency_rate(self, pair: str = "USDINR") -> CurrencyData:
+        """Get the last traded near-month currency future.
+
+        This is a futures price, not the spot rate. NSE only publishes USDINR here,
+        under the 'currencyfuture' entry of /api/marketStatus.
         """
-        data = await self._request(
-            "/api/marketStatus",
-            cache_ttl=self.config.CACHE_TTL_REALTIME,
-        )
-        
-        if not data or "error" in data:
-            return None
-        
-        try:
-            # marketStatus has a 'marketState' list with entries for each market
-            for state in data.get("marketState", []):
-                market = state.get("market", "").lower()
-                underlying = state.get("underlying", "")
-                
-                if "currency" in market and pair.upper() in underlying.upper():
-                    last = format_number(state.get("last")) or 0.0
-                    return CurrencyData(
-                        pair=pair,
-                        bid=0.0,
-                        ask=0.0,
-                        last_price=last,
-                        change=0.0,
-                        percent_change=0.0,
-                        previous_close=0.0,
-                        open=0.0,
-                        high=0.0,
-                        low=0.0,
-                        timestamp=datetime.now(),
-                    )
-            
-            _debug(f"get_currency_rate: {pair} not found in marketStatus")
-            return None
-        except Exception as exc:
-            _debug(f"get_currency_rate parse error: {exc}")
-            return None
-    
+        data = await self._request("/api/marketStatus", cache_ttl=self.config.CACHE_TTL_REALTIME)
+        for state in data["marketState"]:
+            if state.get("market") == "currencyfuture" and state.get("underlying") == pair.upper():
+                return CurrencyData(
+                    pair=pair.upper(),
+                    last_price=format_number(state.get("last"), 4),
+                    expiry_date=state.get("expiryDate"),
+                    timestamp=parse_datetime(f"{state.get('updated_time')}:00"),
+                )
+        raise NSEError(f"NSE does not publish a rate for {pair}. Only USDINR is available")
+
     # ================================================================
     #                     SEARCH
     # ================================================================
-    
+
     async def search_symbols(self, query: str) -> List[Dict]:
-        """Search for symbols by name.
-        
-        NSE endpoint: /api/search/autocomplete?q=QUERY
+        """Search for stocks by name or symbol.
+
+        NSE endpoint: /api/NextApi/globalSearch/equity?symbol=QUERY
         """
         data = await self._request(
-            "/api/search/autocomplete",
-            params={"q": query},
+            "/api/NextApi/globalSearch/equity",
+            params={"symbol": query.strip()},
             cache_ttl=60.0,
         )
-        
-        if not data or "error" in data:
-            return []
-        
-        return data.get("symbols", data.get("results", []))
-    
+        return [
+            {
+                "symbol": item["symbol"],
+                "company_name": item.get("companyName"),
+                "series": item.get("series"),
+            }
+            for item in data.get("data") or []
+        ]
+
     async def get_symbol_info(self, symbol: str) -> Dict:
         """Get comprehensive symbol information (quote + company + history)."""
-        symbol = clean_symbol(symbol)
-        
-        info: Dict[str, Any] = {
-            "symbol": symbol,
-            "quote": None,
-            "company_info": None,
-            "historical_data": None,
-            "corporate_actions": None,
-        }
-        
-        quote = await self.get_quote(symbol)
-        if quote:
-            info["quote"] = quote.to_dict()
-        
-        company_info = await self.get_company_info(symbol)
-        if company_info:
-            info["company_info"] = company_info.to_dict()
-        
-        historical = await self.get_historical_data(symbol, days=30)
-        if historical:
-            info["historical_data"] = [h.to_dict() for h in historical]
-        
+        history = await self.get_historical_data(symbol, days=30)
         actions = await self.get_corporate_actions(symbol)
-        if actions:
-            info["corporate_actions"] = [a.to_dict() for a in actions]
-        
-        return info
+        return {
+            "symbol": clean_symbol(symbol),
+            "quote": (await self.get_quote(symbol)).to_dict(),
+            "company_info": (await self.get_company_info(symbol)).to_dict(),
+            "historical_data": [h.to_dict() for h in history],
+            "corporate_actions": [a.to_dict() for a in actions],
+        }
