@@ -51,6 +51,8 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
         """Daily OHLCV for a stock, oldest first, up to 365 days per call.
 
         Covers the last `days` calendar days, or start_date to end_date (YYYY-MM-DD).
+        Prices are not adjusted for splits or bonuses, so a 1:1 bonus looks like a 50%
+        fall. Check get_corporate_actions before calculating returns.
         """
         rows = await client.get_historical_data(symbol, start_date, end_date, days)
         return [_compact(r) for r in rows]

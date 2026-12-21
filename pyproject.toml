@@ -1,17 +1,12 @@
 [project]
 name = "nseindia-mcp"
-version = "0.2.0"
+version = "0.3.0"
 description = "MCP server for comprehensive NSE India data access with high-frequency updates"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=1.10.0,<2",
-    "httpx[http2]>=0.27.0",
-    "pandas>=2.1.0",
-    "aiohttp>=3.9.0",
-    "beautifulsoup4>=4.12.0",
-    "lxml>=4.9.0",
-    "python-dateutil>=2.8.0",
+    "httpx>=0.27.0",
     "pytz>=2024.1",
 ]
 

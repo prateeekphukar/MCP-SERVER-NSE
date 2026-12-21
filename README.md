@@ -26,30 +26,35 @@ If NSE blocks a request or changes an API, the tool returns an error that says s
 
 ## 🚀 Quick Start
 
-### Prerequisites
-- Python 3.11+
-- pip
+### Claude Code plugin
 
-### Installation
+This installs the server and its skills together. You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches Python and the dependencies for you.
+
+```
+/plugin install nse-india --marketplace prateeekphukar/mcp-server-nse-minimix
+```
+
+Then ask a question, or call a skill directly:
+
+| Skill | What it does |
+|-------|--------------|
+| `/nse-india:market-wrap` | NIFTY, sectors, breadth, movers, VIX and FII/DII flows for the day |
+| `/nse-india:stock-snapshot RELIANCE` | Price, trend, delivery, 52-week range and corporate actions for one stock |
+| `/nse-india:option-chain NIFTY` | PCR, max pain, OI levels and IV for an expiry |
+
+The first start downloads the dependencies. If Claude Code reports that the server timed out, open `/mcp` and reconnect.
+
+### Other MCP clients
+
+You need Python 3.11+.
 
 ```bash
-# Clone the repo
 git clone https://github.com/prateeekphukar/mcp-server-nse-minimix.git
 cd mcp-server-nse-minimix
-
-# Install dependencies
 pip install -e .
 ```
 
-### Connect it to an AI assistant
-
-`pip install` adds a `nseindia-mcp` command that runs the server over stdio.
-
-**Claude Code**
-
-```bash
-claude mcp add nse-india -- nseindia-mcp
-```
+This adds a `nseindia-mcp` command that runs the server over stdio.
 
 **Claude Desktop, Cursor and others**
 
@@ -96,6 +101,8 @@ asyncio.run(main())
 
 ```
 mcp-server-nse-minimix/
+├── .claude-plugin/             # Claude Code plugin and marketplace manifests
+├── skills/                     # Skills that use the server's tools
 ├── pyproject.toml              # Project metadata & dependencies
 ├── README.md
 ├── src/
@@ -211,6 +218,8 @@ The old `/api/quote-equity` and `/api/quote-derivative` endpoints no longer retu
 ### History limit
 NSE returns at most 70 rows of history per request without saying so. The client fetches longer ranges in 90-day windows.
 
+Prices are not adjusted for splits or bonuses.
+
 ### Rate limit
 The client sends at most 50 requests a minute and waits when it reaches that. Set `NSE_RATE_LIMIT` to change it.
 
@@ -225,9 +234,6 @@ NSE returns **brotli-compressed** responses when `Accept-Encoding: br` is sent. 
 |---------|---------|
 | `httpx` | Async HTTP client |
 | `mcp` (1.x) | MCP server |
-| `pandas` | Data manipulation |
-| `beautifulsoup4`, `lxml` | HTML parsing |
-| `python-dateutil` | Date parsing |
 | `pytz` | Timezone handling |
 
 ---

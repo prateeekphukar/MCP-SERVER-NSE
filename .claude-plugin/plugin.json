@@ -1,0 +1,18 @@
+{
+  "name": "nse-india",
+  "version": "0.3.0",
+  "description": "Live and historical data from the National Stock Exchange of India: quotes, indices, option chains, futures, movers and deals, with skills for market wraps, stock snapshots and option chain analysis.",
+  "author": {
+    "name": "Pratik Fulkar"
+  },
+  "homepage": "https://github.com/prateeekphukar/mcp-server-nse-minimix",
+  "repository": "https://github.com/prateeekphukar/mcp-server-nse-minimix",
+  "license": "MIT",
+  "keywords": ["nse", "india", "stocks", "options", "market-data", "mcp"],
+  "mcpServers": {
+    "nse": {
+      "command": "uvx",
+      "args": ["--from", "${CLAUDE_PLUGIN_ROOT}", "nseindia-mcp"]
+    }
+  }
+}
