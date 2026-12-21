@@ -1,0 +1,30 @@
+name: A tool fails or returns wrong data
+description: Report an error or a figure that doesn't match NSE
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: Tool and inputs
+      placeholder: get_stock_quote with symbol RELIANCE
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What you got, and what you expected
+      description: Paste the full error. For a wrong figure, say what NSE's website shows and when you looked.
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Version and app
+      placeholder: 0.3.0 in Claude Code on Windows
+    validations:
+      required: true
+  - type: textarea
+    id: live
+    attributes:
+      label: Output of python live_check.py
+      description: Optional. It shows whether NSE has changed something.
+      render: text

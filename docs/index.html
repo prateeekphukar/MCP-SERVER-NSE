@@ -60,7 +60,7 @@ table{border-collapse:collapse;width:100%}
 .tools td:first-child{width:42%;padding-right:20px}
 .tools small{display:block;color:var(--soft);font-size:14px;line-height:1.4}
 .facts{margin:0}.facts dt{font-weight:600}.facts dd{margin:2px 0 20px;max-width:66ch}
-footer{border-top:1px solid var(--ink);padding-block:22px 48px;font-size:15px;color:var(--soft)}
+footer{display:flex;flex-wrap:wrap;gap:8px 24px;border-top:1px solid var(--ink);padding-block:22px 48px;font-size:15px;color:var(--soft)}
 @media(max-width:860px){.top,section{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:560px){header b{width:100%}.talk{grid-template-columns:minmax(0,1fr);gap:4px}.talk dd{margin-bottom:16px}.tools td,.tools td:first-child{display:block;width:auto;padding-right:0}.tools td+td{border:0;padding-top:0}.chain{font-size:13px}.chain col:nth-child(1),.chain col:nth-child(5){width:60px}.chain col:nth-child(3){width:54px}}
 </style>
@@ -75,6 +75,7 @@ footer{border-top:1px solid var(--ink);padding-block:22px 48px;font-size:15px;co
 <p>Ask about a stock, an index or an option chain in plain words. The assistant fetches the figures from NSE instead of relying on what it remembers.</p>
 <p>In Claude Code, install it with:</p>
 <div class="cmd wrap"><pre>/plugin install nse-india <span class="nb">--marketplace</span> prateeekphukar/MCP-SERVER-NSE</pre><button type="button">Copy</button></div>
+<p>Before you do, read the <a href="https://github.com/prateeekphukar/MCP-SERVER-NSE/blob/main/TERMS.md">terms and warnings</a>. NSE’s own terms prohibit automated data collection.</p>
 <p>It needs <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>, but no API key or account. <a href="#install">Other apps</a> work too.</p>
 </div>
 <figure>
@@ -209,11 +210,12 @@ pip install -e .</pre><button type="button">Copy</button></div>
 <p>Three months of NIFTY 50 history, 305 values, matched a separate NSE data server exactly. For RELIANCE, 302 of 305 matched. The other three were an error in the other server, which had picked up a one-share trade from a different settlement series.</p>
 <p>All of this was done after market hours on 21 December 2026. Live prices during a trading session have not been tested yet.</p>
 <h3>What it is not</h3>
-<p>This project is not affiliated with NSE. It reads NSE’s public website, which is not an official API, so NSE can change or block it at any time, and its terms may restrict automated use. BSE is not covered.</p>
+<p>This project is not affiliated with NSE. It reads NSE’s public website, which is not an official API, so NSE can change or block it at any time. BSE is not covered.</p>
+<p><strong>NSE’s terms of use prohibit automated data collection from its website.</strong> Whether and how you use this server is your responsibility. Read the <a href="https://github.com/prateeekphukar/MCP-SERVER-NSE/blob/main/TERMS.md">terms and warnings</a> first.</p>
 <p>Use it for research and learning. For live trading or a commercial product, use a licensed data feed. Nothing here is investment advice.</p>
 </div></section>
 </main>
-<footer>MIT licence. <a href="https://github.com/prateeekphukar/MCP-SERVER-NSE">Source code</a>, <a href="https://github.com/prateeekphukar/MCP-SERVER-NSE/blob/main/CHANGELOG.md">changelog</a> and <a href="https://github.com/prateeekphukar/MCP-SERVER-NSE/issues">issues</a> are on GitHub.</footer>
+<footer><a href="https://github.com/prateeekphukar/MCP-SERVER-NSE/blob/main/TERMS.md">Terms and warnings</a><a href="https://github.com/prateeekphukar/MCP-SERVER-NSE/blob/main/PRIVACY.md">Privacy</a><a href="https://github.com/prateeekphukar/MCP-SERVER-NSE">Source code</a><a href="https://github.com/prateeekphukar/MCP-SERVER-NSE/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/prateeekphukar/MCP-SERVER-NSE/issues">Issues</a><a href="https://www.buymeacoffee.com/peedeefff">Buy me a coffee</a><span>MIT licence. Not affiliated with NSE.</span></footer>
 <script>
 for (const button of document.querySelectorAll('.cmd button')) {
   button.addEventListener('click', async () => {

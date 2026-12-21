@@ -1,34 +1,23 @@
-# 🇮🇳 MCP SERVER NSE
+# MCP SERVER NSE
 
 [![CI](https://github.com/prateeekphukar/MCP-SERVER-NSE/actions/workflows/ci.yml/badge.svg)](https://github.com/prateeekphukar/MCP-SERVER-NSE/actions/workflows/ci.yml)
 
-A **Model Context Protocol (MCP)** server and async Python client for **National Stock Exchange of India** data: quotes, history, indices, option chains and analytics, futures, movers, deals and corporate actions.
+Lets Claude and other AI assistants look up data from the **National Stock Exchange of India**: quotes, history, indices, option chains, futures, movers, deals and corporate actions. It is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server, and also works as an async Python client.
 
-**Website:** https://prateeekphukar.github.io/MCP-SERVER-NSE/
+[Website](https://prateeekphukar.github.io/MCP-SERVER-NSE/) · [Install](#install) · [Tools](#tools) · [Terms and warnings](TERMS.md) · [Buy me a coffee](https://www.buymeacoffee.com/peedeefff)
 
----
+> [!WARNING]
+> - **NSE's terms prohibit automated data collection.** This server reads NSE's public website, not an official API. Whether and how you use it is your responsibility. Read the [terms and warnings](TERMS.md) first.
+> - **This is not investment advice.** Figures can be late or wrong. Don't trade on them.
+> - **It has not been tested during market hours yet.**
 
-## ✨ Tools
+Ask something like:
 
-The server has 33 tools and 4 resources. All of them returned valid data from the live site on **21 December 2026**, after market hours.
+- How did the Indian market do today?
+- How has RELIANCE done since its last bonus issue?
+- Where is the open interest for NIFTY's next expiry?
 
-| Category | Tools |
-|----------|-------|
-| **Stocks** | `get_stock_quote`, `get_multiple_quotes`, `search_stock`, `get_company_info`, `get_corporate_actions`, `get_historical_data` |
-| **Options** | `get_option_chain`, `get_option_chain_analysis`, `get_pcr`, `get_max_pain`, `get_oi_analysis`, `get_iv_data`, `get_options_for_strike`, `get_expiry_dates` |
-| **Futures** | `get_futures` |
-| **Market** | `get_market_status`, `get_market_overview`, `get_market_breadth`, `get_sector_performance`, `get_india_vix`, `get_fii_dii_activity`, `get_trading_holidays` |
-| **Indices** | `get_index_data`, `get_index_constituents`, `get_index_history` |
-| **Movers and deals** | `get_top_gainers_losers`, `get_most_active_securities`, `get_52week_high_low`, `get_bulk_deals`, `get_block_deals`, `get_pre_open_data` |
-| **Other** | `get_etfs`, `get_usdinr_futures_price` |
-
-Resources: `market://status`, `market://nifty50`, `market://banknifty`, `market://indices`
-
-If NSE blocks a request or changes an API, the tool returns an error that says so, not an empty result.
-
----
-
-## 🚀 Quick Start
+## Install
 
 ### Claude Code plugin
 
@@ -74,7 +63,25 @@ This adds a `nseindia-mcp` command that runs the server over stdio.
 
 If the command isn't found, use its full path (`where nseindia-mcp` on Windows, `which nseindia-mcp` elsewhere).
 
-### Use the Python client directly
+## Tools
+
+The server has 33 tools and 4 resources. All of them returned valid data from the live site on **21 December 2026**, after market hours.
+
+| Category | Tools |
+|----------|-------|
+| **Stocks** | `get_stock_quote`, `get_multiple_quotes`, `search_stock`, `get_company_info`, `get_corporate_actions`, `get_historical_data` |
+| **Options** | `get_option_chain`, `get_option_chain_analysis`, `get_pcr`, `get_max_pain`, `get_oi_analysis`, `get_iv_data`, `get_options_for_strike`, `get_expiry_dates` |
+| **Futures** | `get_futures` |
+| **Market** | `get_market_status`, `get_market_overview`, `get_market_breadth`, `get_sector_performance`, `get_india_vix`, `get_fii_dii_activity`, `get_trading_holidays` |
+| **Indices** | `get_index_data`, `get_index_constituents`, `get_index_history` |
+| **Movers and deals** | `get_top_gainers_losers`, `get_most_active_securities`, `get_52week_high_low`, `get_bulk_deals`, `get_block_deals`, `get_pre_open_data` |
+| **Other** | `get_etfs`, `get_usdinr_futures_price` |
+
+Resources: `market://status`, `market://nifty50`, `market://banknifty`, `market://indices`
+
+If NSE blocks a request or changes an API, the tool returns an error that says so, not an empty result.
+
+## Python client
 
 ```python
 import asyncio
@@ -99,9 +106,59 @@ async def main():
 asyncio.run(main())
 ```
 
----
+### Client methods
 
-## 📦 Project Structure
+#### Equity Data
+| Method | Description |
+|--------|-------------|
+| `get_quote(symbol)` | Stock quote |
+| `get_multiple_quotes([symbols])` | Batch quotes (concurrent) |
+| `get_company_info(symbol)` | Company name, sector, ISIN |
+| `get_corporate_actions(symbol)` | Dividends, splits, bonuses |
+
+#### Index Data
+| Method | Description |
+|--------|-------------|
+| `get_all_indices()` | All 135+ NSE indices |
+| `get_index_data(name)` | One index by its full name |
+| `get_index_constituents(name)` | Stocks in an index with prices |
+| `get_historical_index_data(name, days)` | Daily index history |
+
+#### Derivatives
+| Method | Description |
+|--------|-------------|
+| `get_futures_data(symbol)` | Futures contracts with OI & volume |
+| `get_options_data(symbol)` | Options contracts by symbol |
+| `get_option_chain(symbol, expiry)` | Option chain with IV for one expiry, the nearest by default |
+| `get_expiry_dates(symbol)` | Option expiry dates, nearest first |
+| `get_nifty_futures()` | NIFTY futures shortcut |
+| `get_nifty_options()` | NIFTY options shortcut |
+
+#### Market Analysis
+| Method | Description |
+|--------|-------------|
+| `get_top_gainers(limit, index)` | Top gaining stocks |
+| `get_top_losers(limit, index)` | Top losing stocks |
+| `get_most_active(limit, by)` | Most active by volume or value |
+| `get_52week_high_low(kind)` | New 52-week highs or lows |
+| `get_large_deals(kind, symbol)` | Bulk or block deals |
+| `get_pre_open_data(limit)` | Pre-open session results |
+| `get_fii_dii_activity()` | FII and DII buying and selling |
+| `get_advances_declines()` | Market breadth |
+| `get_market_status()` | Market status as reported by NSE |
+| `get_trading_holidays()` | Equity market holidays |
+
+#### Other
+| Method | Description |
+|--------|-------------|
+| `get_etfs(query)` | ETFs on NSE with price and NAV |
+| `get_currency_rate()` | Near-month USDINR futures price |
+| `search_symbols(query)` | Symbol search/autocomplete |
+| `get_historical_data(symbol, days)` | Daily OHLCV, up to 365 days |
+
+Methods raise `NSEError` when NSE blocks a request, returns nothing usable, or doesn't know the symbol.
+
+## Project structure
 
 ```
 MCP-SERVER-NSE/
@@ -126,63 +183,7 @@ MCP-SERVER-NSE/
 └── show_options.py             # Example: options of the top 3 F&O gainers
 ```
 
----
-
-## 🔧 API Reference
-
-### Equity Data
-| Method | Description |
-|--------|-------------|
-| `get_quote(symbol)` | Real-time stock quote |
-| `get_multiple_quotes([symbols])` | Batch quotes (concurrent) |
-| `get_company_info(symbol)` | Company name, sector, ISIN |
-| `get_corporate_actions(symbol)` | Dividends, splits, bonuses |
-
-### Index Data
-| Method | Description |
-|--------|-------------|
-| `get_all_indices()` | All 135+ NSE indices |
-| `get_index_data(name)` | One index by its full name |
-| `get_index_constituents(name)` | Stocks in an index with prices |
-| `get_historical_index_data(name, days)` | Daily index history |
-
-### Derivatives
-| Method | Description |
-|--------|-------------|
-| `get_futures_data(symbol)` | Futures contracts with OI & volume |
-| `get_options_data(symbol)` | Options contracts by symbol |
-| `get_option_chain(symbol, expiry)` | Option chain with IV for one expiry, the nearest by default |
-| `get_expiry_dates(symbol)` | Option expiry dates, nearest first |
-| `get_nifty_futures()` | NIFTY futures shortcut |
-| `get_nifty_options()` | NIFTY options shortcut |
-
-### Market Analysis
-| Method | Description |
-|--------|-------------|
-| `get_top_gainers(limit, index)` | Top gaining stocks |
-| `get_top_losers(limit, index)` | Top losing stocks |
-| `get_most_active(limit, by)` | Most active by volume or value |
-| `get_52week_high_low(kind)` | New 52-week highs or lows |
-| `get_large_deals(kind, symbol)` | Bulk or block deals |
-| `get_pre_open_data(limit)` | Pre-open session results |
-| `get_fii_dii_activity()` | FII and DII buying and selling |
-| `get_advances_declines()` | Market breadth |
-| `get_market_status()` | Market status as reported by NSE |
-| `get_trading_holidays()` | Equity market holidays |
-
-### Other
-| Method | Description |
-|--------|-------------|
-| `get_etfs(query)` | ETFs on NSE with price and NAV |
-| `get_currency_rate()` | Near-month USDINR futures price |
-| `search_symbols(query)` | Symbol search/autocomplete |
-| `get_historical_data(symbol, days)` | Daily OHLCV, up to 365 days |
-
-Methods raise `NSEError` when NSE blocks a request, returns nothing usable, or doesn't know the symbol.
-
----
-
-## 🧪 Tests
+## Tests
 
 The tests run offline against recorded NSE responses:
 
@@ -199,19 +200,14 @@ python live_check.py
 
 | Date | Passed | Notes |
 |---|---|---|
-| 21 Dec 2026 (after hours) | 25 / 25 | Version 0.2.0 |
+| 21 Dec 2026 (after hours) | 25 / 25 | Version 0.3.0 |
 | 21 Dec 2026 (after hours) | 13 / 19 | Version 0.1.0. No data for quotes, company info, most active, symbol search and history |
 | 24 Feb 2026 (market open) | 18 / 19 | Version 0.1.0. Only history failed (NSE returned 503) |
 
----
+## How it works
 
-## 🔑 How It Works
-
-### Cookie Management
-NSE India uses **Akamai Bot Manager** to protect its APIs. This server handles it by:
-1. Visiting `/market-data/live-equity-market` to obtain the critical `nsit` session cookie
-2. Accumulating cookies across requests for session persistence
-3. Auto-refreshing cookies every 5 minutes
+### Session cookies
+NSE expects the cookies that its web pages set. The client visits a market data page first, keeps the cookies in memory and refreshes them every 5 minutes.
 
 ### NSE NextApi
 NSE has moved quotes and derivatives to a new internal API:
@@ -231,12 +227,10 @@ A timeout, HTTP 429 or server error is retried once. After that the tool returns
 ### Rate limit
 The client sends at most 50 requests a minute and waits when it reaches that. Set `NSE_RATE_LIMIT` to change it.
 
-### No `Accept-Encoding` Header
-NSE returns **brotli-compressed** responses when `Accept-Encoding: br` is sent. Since `httpx` (HTTP/1.1 mode) cannot auto-decompress brotli, we intentionally omit this header so NSE sends plain JSON.
+### Compression
+Don't add `br` to the `Accept-Encoding` header. NSE would then answer with brotli, which `httpx` can't read without an extra package.
 
----
-
-## 📋 Dependencies
+## Dependencies
 
 | Package | Purpose |
 |---------|---------|
@@ -244,36 +238,25 @@ NSE returns **brotli-compressed** responses when `Accept-Encoding: br` is sent. 
 | `mcp` (1.x) | MCP server |
 | `pytz` | Timezone handling |
 
----
+## Roadmap
 
-## 🗺️ Roadmap
-
+- [ ] Test during market hours
 - [ ] BSE data. BSE's API currently refuses automated requests (HTTP 403).
 - [ ] Move to version 2 of the `mcp` SDK
 
----
+## Support
 
-## ⚠️ Disclaimer
+The project is free. If it's useful to you, you can [buy me a coffee](https://www.buymeacoffee.com/peedeefff) or star the repo. Donations support the work on the code and don't buy data or advice.
 
-This project is for **educational and research purposes only**. 
+## Documents
 
-- Not affiliated with NSE India
-- Data may have delays; do not use for live trading decisions
-- Respect NSE's rate limits and terms of service
-- Use responsibly
+| Document | What it covers |
+|---|---|
+| [Terms and warnings](TERMS.md) | NSE's terms, investment risk, data accuracy and liability |
+| [Privacy](PRIVACY.md) | What leaves your computer, and what doesn't |
+| [Security](SECURITY.md) | How to report a problem, and what the server can do |
+| [Contributing](CONTRIBUTING.md) | Setup, tests and rules for changes |
+| [Changelog](CHANGELOG.md) | What changed in each version |
+| [Licence](LICENSE) | MIT, for the code only. It gives no rights to NSE's data |
 
----
-
-## 📄 License
-
-[MIT](LICENSE)
-
----
-
-## 🤝 Contributing
-
-1. Fork the repo
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request. CI runs `pytest` and `ruff check .`
+Not affiliated with NSE, SEBI or Anthropic.

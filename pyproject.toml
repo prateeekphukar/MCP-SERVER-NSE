@@ -1,7 +1,7 @@
 [project]
 name = "nseindia-mcp"
 version = "0.3.0"
-description = "MCP server for comprehensive NSE India data access with high-frequency updates"
+description = "MCP server for National Stock Exchange of India market data"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
