@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>MCP Server NSE</title>
+<meta name="description" content="An open-source MCP server that gives Claude and other AI assistants quotes, history, indices, option chains and futures from the National Stock Exchange of India.">
+<meta property="og:title" content="MCP Server NSE">
+<meta property="og:description" content="Quotes, history, indices, option chains and futures from the National Stock Exchange of India, for Claude and other MCP clients.">
+<link rel="canonical" href="https://prateeekphukar.github.io/MCP-SERVER-NSE/">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='%231d2bd8' d='M1 3h6v4H1z'/><path fill='%23c8500a' d='M9 9h6v4H9z'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&family=Spectral:wght@500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101116);--ink:light-dark(#14110f,#ececf0);--soft:light-dark(#595651,#a5a5ae);--line:light-dark(#dcdad6,#33343c);--itm:light-dark(#fdf6d8,#2a2716);--call:light-dark(#1d2bd8,#6b7bff);--put:light-dark(#c8500a,#d9692a);--link:light-dark(#1d2bd8,#9aa5ff)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Hanken Grotesk",system-ui,sans-serif}
+header,main,footer{max-width:1180px;margin:auto;padding-inline:max(5vw,18px)}
+a{color:var(--link);text-underline-offset:.18em}
+:focus-visible{outline:2px solid var(--link);outline-offset:3px}
+h1,h2{font-family:Spectral,Georgia,serif;font-weight:500;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,4.6vw,52px);line-height:1.05}
+h2{font-size:30px;line-height:1.15}
+h3{font-size:17px;margin:34px 0 8px}
+p{margin:14px 0;max-width:66ch}
+code,pre{font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;font-size:.86em}
+code{overflow-wrap:anywhere}
+header{display:flex;flex-wrap:wrap;gap:4px 26px;padding-block:18px;font-size:16px}
+header b{margin-right:auto}
+.top{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(32px,5vw,72px);padding-block:clamp(20px,4vw,52px) 64px;align-items:start}
+section{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,8fr);gap:12px clamp(24px,4vw,56px);border-top:1px solid var(--ink);padding-block:26px 60px}
+section>div>:first-child{margin-top:0}
+.cmd{position:relative;margin:16px 0}
+pre{margin:0;overflow-x:auto;border:1px solid var(--line);padding:15px 76px 15px 16px;line-height:1.6}
+.wrap pre{white-space:pre-wrap;overflow-wrap:anywhere}
+button{position:absolute;top:1px;right:1px;min-width:64px;height:44px;border:0;background:var(--bg);color:var(--link);font:600 15px "Hanken Grotesk",system-ui,sans-serif;cursor:pointer}
+figure{margin:0}
+figcaption{font-size:15px;color:var(--soft);margin-top:12px}
+figcaption strong{color:var(--ink)}
+table{border-collapse:collapse;width:100%}
+.chain{table-layout:fixed;font-size:14px;line-height:1;font-variant-numeric:tabular-nums}
+.chain caption{text-align:left;font-weight:600;font-size:17px;line-height:1.35;padding-bottom:12px}
+.chain col:nth-child(1),.chain col:nth-child(5){width:66px}.chain col:nth-child(3){width:64px}
+.chain td,.chain th{height:22px;padding:0;font-weight:400}
+.chain td:first-child{text-align:right;padding-right:8px}.chain td:last-child{text-align:left;padding-left:8px}
+.chain tbody th{font-weight:600;text-align:center}
+.chain thead th{height:28px;color:var(--soft);vertical-align:top}
+.chain thead th:first-child{text-align:right;padding-right:8px}.chain thead th:last-child{text-align:left;padding-left:8px}
+.chain i{display:block;height:14px}
+.c{background:var(--call);margin-left:auto;border-radius:3px 0 0 3px}.p{background:var(--put);border-radius:0 3px 3px 0}
+.itm{background:var(--itm)}
+.chain .spot td{height:26px;text-align:center;border-block:1px solid var(--ink);font-weight:600;padding:0}
+.nb{white-space:nowrap}
+.key{display:inline-block;width:12px;height:12px;vertical-align:-1px;margin-right:5px}
+.talk{margin:0;display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:18px 20px}
+.talk dt{color:var(--soft)}.talk dd{margin:0}.talk p:first-child{margin-top:0}.talk p:last-child{margin-bottom:0}
+.tools td{vertical-align:top;border-top:1px solid var(--line);padding:10px 0;width:58%}
+.tools td:first-child{width:42%;padding-right:20px}
+.tools small{display:block;color:var(--soft);font-size:14px;line-height:1.4}
+.facts{margin:0}.facts dt{font-weight:600}.facts dd{margin:2px 0 20px;max-width:66ch}
+footer{border-top:1px solid var(--ink);padding-block:22px 48px;font-size:15px;color:var(--soft)}
+@media(max-width:860px){.top,section{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){header b{width:100%}.talk{grid-template-columns:minmax(0,1fr);gap:4px}.talk dd{margin-bottom:16px}.tools td,.tools td:first-child{display:block;width:auto;padding-right:0}.tools td+td{border:0;padding-top:0}.chain{font-size:13px}.chain col:nth-child(1),.chain col:nth-child(5){width:60px}.chain col:nth-child(3){width:54px}}
+</style>
+</head>
+<body>
+<header><b>MCP Server NSE</b><a href="#install">Install</a><a href="#tools">Tools</a><a href="#data">About the data</a><a href="https://github.com/prateeekphukar/MCP-SERVER-NSE">GitHub</a></header>
+<main>
+<div class="top">
+<div>
+<h1>Indian market data your AI assistant can look up</h1>
+<p>This is a free, open-source server that connects Claude, and other apps that support the Model Context Protocol (MCP), to the National Stock Exchange of India’s public website.</p>
+<p>Ask about a stock, an index or an option chain in plain words. The assistant fetches the figures from NSE instead of relying on what it remembers.</p>
+<p>In Claude Code, install it with:</p>
+<div class="cmd wrap"><pre>/plugin install nse-india <span class="nb">--marketplace</span> prateeekphukar/MCP-SERVER-NSE</pre><button type="button">Copy</button></div>
+<p>It needs <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>, but no API key or account. <a href="#install">Other apps</a> work too.</p>
+</div>
+<figure>
+<table class="chain">
+<caption>NIFTY options expiring 29 December 2026: open contracts at each strike</caption>
+<colgroup><col><col><col><col><col></colgroup>
+<thead><tr><th scope="colgroup" colspan="2"><span class="key c"></span>Calls</th><th scope="col">Strike</th><th scope="colgroup" colspan="2"><span class="key p"></span>Puts</th></tr></thead>
+<tbody>
+<tr><td class="itm">1,869</td><td class="itm"><i class="c" style="width:1.0%"></i></td><th scope="row">24,600</th><td><i class="p" style="width:10.9%"></i></td><td>20,378</td></tr>
+<tr><td class="itm">1,732</td><td class="itm"><i class="c" style="width:0.9%"></i></td><th scope="row">24,700</th><td><i class="p" style="width:13.5%"></i></td><td>25,281</td></tr>
+<tr><td class="itm">4,995</td><td class="itm"><i class="c" style="width:2.7%"></i></td><th scope="row">24,800</th><td><i class="p" style="width:16.6%"></i></td><td>31,030</td></tr>
+<tr><td class="itm">1,134</td><td class="itm"><i class="c" style="width:0.6%"></i></td><th scope="row">24,900</th><td><i class="p" style="width:11.2%"></i></td><td>20,915</td></tr>
+<tr><td class="itm">36,919</td><td class="itm"><i class="c" style="width:19.8%"></i></td><th scope="row">25,000</th><td><i class="p" style="width:53.5%"></i></td><td>100,014</td></tr>
+<tr><td class="itm">2,008</td><td class="itm"><i class="c" style="width:1.1%"></i></td><th scope="row">25,100</th><td><i class="p" style="width:12.6%"></i></td><td>23,513</td></tr>
+<tr><td class="itm">6,420</td><td class="itm"><i class="c" style="width:3.4%"></i></td><th scope="row">25,200</th><td><i class="p" style="width:20.2%"></i></td><td>37,683</td></tr>
+<tr><td class="itm">6,966</td><td class="itm"><i class="c" style="width:3.7%"></i></td><th scope="row">25,300</th><td><i class="p" style="width:18.5%"></i></td><td>34,532</td></tr>
+<tr><td class="itm">10,725</td><td class="itm"><i class="c" style="width:5.7%"></i></td><th scope="row">25,400</th><td><i class="p" style="width:17.2%"></i></td><td>32,162</td></tr>
+<tr><td class="itm">91,160</td><td class="itm"><i class="c" style="width:48.8%"></i></td><th scope="row">25,500</th><td><i class="p" style="width:69.2%"></i></td><td>129,227</td></tr>
+<tr class="spot"><td colspan="5">NIFTY closed at 25,562.55</td></tr>
+<tr><td>75,019</td><td><i class="c" style="width:40.2%"></i></td><th scope="row">25,600</th><td class="itm"><i class="p" style="width:38.4%"></i></td><td class="itm">71,777</td></tr>
+<tr><td>71,787</td><td><i class="c" style="width:38.4%"></i></td><th scope="row">25,700</th><td class="itm"><i class="p" style="width:34.7%"></i></td><td class="itm">64,753</td></tr>
+<tr><td>120,749</td><td><i class="c" style="width:64.6%"></i></td><th scope="row">25,800</th><td class="itm"><i class="p" style="width:30.4%"></i></td><td class="itm">56,804</td></tr>
+<tr><td>54,681</td><td><i class="c" style="width:29.3%"></i></td><th scope="row">25,900</th><td class="itm"><i class="p" style="width:13.9%"></i></td><td class="itm">25,984</td></tr>
+<tr><td>186,796</td><td><i class="c" style="width:100.0%"></i></td><th scope="row">26,000</th><td class="itm"><i class="p" style="width:55.0%"></i></td><td class="itm">102,812</td></tr>
+<tr><td>40,289</td><td><i class="c" style="width:21.6%"></i></td><th scope="row">26,100</th><td class="itm"><i class="p" style="width:9.4%"></i></td><td class="itm">17,604</td></tr>
+<tr><td>52,230</td><td><i class="c" style="width:28.0%"></i></td><th scope="row">26,200</th><td class="itm"><i class="p" style="width:6.9%"></i></td><td class="itm">12,856</td></tr>
+<tr><td>42,367</td><td><i class="c" style="width:22.7%"></i></td><th scope="row">26,300</th><td class="itm"><i class="p" style="width:3.5%"></i></td><td class="itm">6,456</td></tr>
+<tr><td>30,820</td><td><i class="c" style="width:16.5%"></i></td><th scope="row">26,400</th><td class="itm"><i class="p" style="width:0.8%"></i></td><td class="itm">1,441</td></tr>
+<tr><td>110,665</td><td><i class="c" style="width:59.2%"></i></td><th scope="row">26,500</th><td class="itm"><i class="p" style="width:13.9%"></i></td><td class="itm">26,023</td></tr>
+</tbody>
+</table>
+<figcaption><strong>Calls pile up at 26,000 and puts at 25,500.</strong> This is what <code>get_option_chain</code> returned after the close on 21 December 2026, at every 100 points. Tinted cells are in the money. Across all strikes there were 0.80 puts for every call, and max pain was 25,600.</figcaption>
+</figure>
+</div>
+
+<section id="example"><h2>What happens when you ask</h2><div>
+<dl class="talk">
+<dt>You</dt><dd>How did the Indian market do today?</dd>
+<dt>Tools called</dt><dd><code>get_market_status</code>, <code>get_index_data</code> for NIFTY 50 and NIFTY BANK, <code>get_sector_performance</code>, <code>get_market_breadth</code>, <code>get_top_gainers_losers</code>, <code>get_india_vix</code>, <code>get_fii_dii_activity</code></dd>
+<dt>Claude</dt><dd><p>The Indian market fell today: the NIFTY 50 closed at 25,562.55, down 166 points (-0.65%), with 38 of its 50 stocks lower. Banks fared worse, with the Bank NIFTY down 1,002.65 points (-1.57%) to 62,906.95.</p><p>Foreign investors (FII/FPI) sold a net ₹9,429.67 crore today, while domestic institutions (DII) bought a net ₹7,654.64 crore.</p><p>This data shows what moved, not why.</p></dd>
+</dl>
+<p>That is a shortened answer from a real Claude Code session on 21 December 2026. The plugin includes three skills that tell Claude which tools to use and how to read the results:</p>
+<dl class="facts">
+<dt><code>/nse-india:market-wrap</code></dt><dd>The day’s indices, sectors, breadth, movers, volatility and institutional flows.</dd>
+<dt><code>/nse-india:stock-snapshot RELIANCE</code></dt><dd>One stock’s price, trend, delivery, 52-week range and corporate actions.</dd>
+<dt><code>/nse-india:option-chain NIFTY</code></dt><dd>Put-call ratio, max pain, open interest levels and implied volatility.</dd>
+</dl>
+</div></section>
+
+<section id="install"><h2>Install</h2><div>
+<h3>Claude Code</h3>
+<p>Install <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>, then run this inside Claude Code. It adds the server and the three skills.</p>
+<div class="cmd wrap"><pre>/plugin install nse-india <span class="nb">--marketplace</span> prateeekphukar/MCP-SERVER-NSE</pre><button type="button">Copy</button></div>
+<p>The first start downloads the dependencies. If Claude Code says the server timed out, open <code>/mcp</code> and reconnect.</p>
+<h3>Claude Desktop, Cursor and other MCP clients</h3>
+<p>With Python 3.11 or later:</p>
+<div class="cmd"><pre>git clone https://github.com/prateeekphukar/MCP-SERVER-NSE.git
+cd MCP-SERVER-NSE
+pip install -e .</pre><button type="button">Copy</button></div>
+<p>Then add the server to the app’s MCP configuration:</p>
+<div class="cmd"><pre>{
+  "mcpServers": {
+    "nse-india": {
+      "command": "nseindia-mcp"
+    }
+  }
+}</pre><button type="button">Copy</button></div>
+<p>If the app can’t find the command, use its full path. <code>where nseindia-mcp</code> prints it on Windows, and <code>which nseindia-mcp</code> on macOS and Linux.</p>
+</div></section>
+
+<section id="tools"><h2>All 33 tools</h2><div>
+<p>Every tool only reads data. None of them can place an order or change anything.</p>
+<h3>Stocks</h3>
+<table class="tools">
+<tr id="get_stock_quote"><td><code>get_stock_quote</code><small>symbol</small></td><td>Price, OHLC, volume, VWAP, delivery %, 52-week range, price band, and the top five bids and asks.</td></tr>
+<tr id="get_multiple_quotes"><td><code>get_multiple_quotes</code><small>symbols</small></td><td>The same for up to 20 stocks.</td></tr>
+<tr id="search_stock"><td><code>search_stock</code><small>query</small></td><td>Find a symbol from a company name or part of one.</td></tr>
+<tr id="get_company_info"><td><code>get_company_info</code><small>symbol</small></td><td>Name, sector, industry, ISIN, listing date and face value.</td></tr>
+<tr id="get_corporate_actions"><td><code>get_corporate_actions</code><small>symbol</small></td><td>Dividends, bonuses, splits and rights, with ex and record dates.</td></tr>
+<tr id="get_historical_data"><td><code>get_historical_data</code><small>symbol, days, start_date, end_date</small></td><td>Daily prices and volume, up to 365 days per call.</td></tr>
+</table>
+<h3>Options and futures</h3>
+<table class="tools">
+<tr id="get_option_chain"><td><code>get_option_chain</code><small>symbol, expiry, strikes_around_atm</small></td><td>Price, open interest, volume, IV, best bid and ask for each strike.</td></tr>
+<tr id="get_option_chain_analysis"><td><code>get_option_chain_analysis</code><small>symbol, expiry</small></td><td>PCR, max pain, open interest levels and buildup, and at-the-money IV in one call.</td></tr>
+<tr id="get_options_for_strike"><td><code>get_options_for_strike</code><small>symbol, strike_price, expiry</small></td><td>The call and put at one strike.</td></tr>
+<tr id="get_expiry_dates"><td><code>get_expiry_dates</code><small>symbol</small></td><td>Expiry dates, nearest first.</td></tr>
+<tr id="get_pcr"><td><code>get_pcr</code><small>symbol, expiry</small></td><td>Put-call ratio by open interest and by volume.</td></tr>
+<tr id="get_max_pain"><td><code>get_max_pain</code><small>symbol, expiry</small></td><td>Max pain strike and its distance from the spot price.</td></tr>
+<tr id="get_oi_analysis"><td><code>get_oi_analysis</code><small>symbol, expiry</small></td><td>Strikes with the most open interest and the largest increases.</td></tr>
+<tr id="get_iv_data"><td><code>get_iv_data</code><small>symbol, expiry</small></td><td>Implied volatility for the three strikes nearest the spot price.</td></tr>
+<tr id="get_futures"><td><code>get_futures</code><small>symbol</small></td><td>Every listed futures contract, with price, volume and open interest.</td></tr>
+</table>
+<h3>Indices</h3>
+<table class="tools">
+<tr id="get_index_data"><td><code>get_index_data</code><small>index_name</small></td><td>One index by its full name, such as NIFTY BANK, with P/E, P/B and dividend yield.</td></tr>
+<tr id="get_index_constituents"><td><code>get_index_constituents</code><small>index_name</small></td><td>The stocks in an index with their prices.</td></tr>
+<tr id="get_index_history"><td><code>get_index_history</code><small>index_name, days, start_date, end_date</small></td><td>Daily index levels, up to 365 days per call.</td></tr>
+<tr id="get_market_overview"><td><code>get_market_overview</code></td><td>Every NSE index at once.</td></tr>
+<tr id="get_sector_performance"><td><code>get_sector_performance</code></td><td>Sector indices, best performer first.</td></tr>
+<tr id="get_india_vix"><td><code>get_india_vix</code></td><td>India VIX, the volatility the options market expects in the NIFTY 50.</td></tr>
+</table>
+<h3>The market today</h3>
+<table class="tools">
+<tr id="get_market_status"><td><code>get_market_status</code></td><td>Open, closed or pre-open, as NSE reports it, so holidays are handled.</td></tr>
+<tr id="get_market_breadth"><td><code>get_market_breadth</code></td><td>How many securities rose, fell or stayed the same.</td></tr>
+<tr id="get_top_gainers_losers"><td><code>get_top_gainers_losers</code><small>index, limit</small></td><td>Biggest movers in the NIFTY 50, NIFTY BANK, NIFTY NEXT 50, F&amp;O stocks or the whole market.</td></tr>
+<tr id="get_most_active_securities"><td><code>get_most_active_securities</code><small>by, limit</small></td><td>Most traded stocks by volume or by value.</td></tr>
+<tr id="get_52week_high_low"><td><code>get_52week_high_low</code><small>limit</small></td><td>Stocks at a new 52-week high or low.</td></tr>
+<tr id="get_pre_open_data"><td><code>get_pre_open_data</code><small>limit</small></td><td>Results of the pre-open session.</td></tr>
+<tr id="get_fii_dii_activity"><td><code>get_fii_dii_activity</code></td><td>Foreign and domestic institutional buying and selling, in crore rupees.</td></tr>
+<tr id="get_bulk_deals"><td><code>get_bulk_deals</code><small>symbol, limit</small></td><td>Bulk deals from the latest published session.</td></tr>
+<tr id="get_block_deals"><td><code>get_block_deals</code><small>symbol, limit</small></td><td>Block deals from the latest published session.</td></tr>
+<tr id="get_trading_holidays"><td><code>get_trading_holidays</code></td><td>This year’s equity market holidays.</td></tr>
+</table>
+<h3>Other</h3>
+<table class="tools">
+<tr id="get_etfs"><td><code>get_etfs</code><small>query, limit</small></td><td>ETFs with price and NAV, filtered by symbol or asset, such as gold.</td></tr>
+<tr id="get_usdinr_futures_price"><td><code>get_usdinr_futures_price</code></td><td>The near-month USDINR future. This is not the spot rate.</td></tr>
+</table>
+</div></section>
+
+<section id="data"><h2>Before you trust a number</h2><div>
+<dl class="facts">
+<dt>Price history is not adjusted for bonuses or splits</dt><dd>RELIANCE closed at 2,655.70 on 25 October 2024 and 1,334.35 on the next trading day. That was a 1:1 bonus, not a crash. Check <code>get_corporate_actions</code> before working out a return.</dd>
+<dt>Market breadth counts more than stocks</dt><dd>NSE’s figure includes bonds and SME companies, so it is higher than a count of mainboard stocks.</dd>
+<dt>Institutional flows can be a day old</dt><dd>NSE publishes FII and DII figures in the evening. During the day, you see the previous session.</dd>
+<dt>Some fields are empty after hours</dt><dd>Bids and asks appear only while the market is open.</dd>
+<dt>Failed requests return an error</dt><dd>If NSE blocks a request or changes its format, the tool says so. It does not return a zero or a guess.</dd>
+</dl>
+<h3>How it was checked</h3>
+<p>Three months of NIFTY 50 history, 305 values, matched a separate NSE data server exactly. For RELIANCE, 302 of 305 matched. The other three were an error in the other server, which had picked up a one-share trade from a different settlement series.</p>
+<p>All of this was done after market hours on 21 December 2026. Live prices during a trading session have not been tested yet.</p>
+<h3>What it is not</h3>
+<p>This project is not affiliated with NSE. It reads NSE’s public website, which is not an official API, so NSE can change or block it at any time, and its terms may restrict automated use. BSE is not covered.</p>
+<p>Use it for research and learning. For live trading or a commercial product, use a licensed data feed. Nothing here is investment advice.</p>
+</div></section>
+</main>
+<footer>MIT licence. <a href="https://github.com/prateeekphukar/MCP-SERVER-NSE">Source code</a>, <a href="https://github.com/prateeekphukar/MCP-SERVER-NSE/blob/main/CHANGELOG.md">changelog</a> and <a href="https://github.com/prateeekphukar/MCP-SERVER-NSE/issues">issues</a> are on GitHub.</footer>
+<script>
+for (const button of document.querySelectorAll('.cmd button')) {
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(button.previousElementSibling.textContent);
+      button.textContent = 'Copied';
+    } catch {
+      button.textContent = 'Failed';
+    }
+    setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+  });
+}
+</script>
+</body>
+</html>

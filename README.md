@@ -4,6 +4,8 @@
 
 A **Model Context Protocol (MCP)** server and async Python client for **National Stock Exchange of India** data: quotes, history, indices, option chains and analytics, futures, movers, deals and corporate actions.
 
+**Website:** https://prateeekphukar.github.io/MCP-SERVER-NSE/
+
 ---
 
 ## ✨ Tools
@@ -118,6 +120,7 @@ MCP-SERVER-NSE/
 │       ├── models.py           # Data models (StockQuote, IndexData, etc.)
 │       ├── cache.py            # TTL-based caching layer
 │       └── utils.py            # Formatting and parsing helpers
+├── docs/                       # The website, served by GitHub Pages
 ├── tests/                      # Offline tests using recorded NSE responses
 ├── live_check.py               # Checks every data source against the live site
 └── show_options.py             # Example: options of the top 3 F&O gainers

@@ -28,3 +28,10 @@ async def test_skills_only_name_real_tools(path, client):
     tools = {t.name for t in await server.list_tools()}
     named = set(re.findall(r"`((?:get|search)_\w+)`", path.read_text(encoding="utf-8")))
     assert named and named <= tools
+
+
+async def test_website_lists_every_tool(client):
+    server = FastMCP("test")
+    register_tools(server, client)
+    page = (ROOT / "docs/index.html").read_text(encoding="utf-8")
+    assert set(re.findall(r'<tr id="(\w+)"', page)) == {t.name for t in await server.list_tools()}
