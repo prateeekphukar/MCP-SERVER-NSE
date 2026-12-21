@@ -1,45 +1,47 @@
-# 🇮🇳 NSE India MCP Server
+# 🇮🇳 NSE India data client (MCP server in progress)
 
-A **Model Context Protocol (MCP)** server providing real-time access to **National Stock Exchange of India** data — equities, derivatives, indices, options chains, and more.
+An async Python client for **National Stock Exchange of India** data: indices, futures, options chains, corporate actions, gainers and losers, and more.
 
-Built for AI assistants and automated trading systems that need live Indian market data.
+> [!NOTE]
+> **Status:** the Python client works today. The **Model Context Protocol (MCP)** tools are defined in `tools.py`, but there is no server entry point yet, so you can't add this to an AI assistant as an MCP server. See [Roadmap](#-roadmap).
 
 ---
 
 ## ✨ Features
 
-| Category | Endpoints | Status |
+Status is from the last full test run on **21 December 2026**, after market hours.
+
+| Category | What you get | Status |
 |----------|-----------|--------|
-| **Equity Quotes** | Single & multi-stock real-time quotes | ✅ Live |
-| **All Indices** | 135+ NSE indices (NIFTY 50, Bank Nifty, etc.) | ✅ Live |
-| **Futures Data** | Stock & Index futures with OI, volume | ✅ Live |
-| **Options Data** | Full options chain with Greeks-ready data | ✅ Live |
-| **Option Chain** | Complete chain by symbol with strikes & expiries | ✅ Live |
-| **Company Info** | Name, sector, ISIN, listing date | ✅ Live |
-| **Corporate Actions** | Dividends, splits, bonuses, rights | ✅ Live |
-| **Top Gainers** | Sorted by % change | ✅ Live |
-| **Top Losers** | Sorted by % change | ✅ Live |
-| **Most Active** | By volume (NIFTY 50 constituents) | ✅ Live |
-| **Advances/Declines** | Market breadth data | ✅ Live |
-| **ETF/MF Schemes** | 312+ ETFs listed on NSE | ✅ Live |
-| **Currency Rates** | USDINR from market status | ✅ Live |
-| **Symbol Search** | Autocomplete search across NSE | ✅ Live |
-| **Market Status** | Open/Closed/Pre-open with timings | ✅ Live |
-| **Historical Data** | OHLCV history (when NSE serves it) | ⚠️ Depends on NSE |
+| **All Indices** | 135+ NSE indices (NIFTY 50, Bank Nifty, etc.) | ✅ Working |
+| **Futures Data** | Stock and index futures with OI and volume | ✅ Working |
+| **Options Data** | Options contracts by symbol | ✅ Working |
+| **Option Chain** | Complete chain by symbol with strikes and expiries | ✅ Working |
+| **Corporate Actions** | Dividends, splits, bonuses, rights | ✅ Working |
+| **Top Gainers / Losers** | Sorted by % change | ✅ Working |
+| **Advances/Declines** | Market breadth data | ✅ Working |
+| **ETF Schemes** | ETFs listed on NSE | ✅ Working |
+| **Currency Rates** | USDINR from market status | ✅ Working |
+| **Market Status** | Open/Closed/Pre-open with timings | ✅ Working |
+| **Equity Quotes** | Single and multi-stock quotes | ⚠️ Returned no data |
+| **Company Info** | Name, sector, ISIN, listing date | ⚠️ Returned no data |
+| **Most Active** | By volume (NIFTY 50 constituents) | ⚠️ Returned no data |
+| **Symbol Search** | Autocomplete search across NSE | ⚠️ Returned no data |
+| **Historical Data** | OHLCV history | ⚠️ Returned no data |
 
 ---
 
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Python 3.10+
+- Python 3.11+
 - pip
 
 ### Installation
 
 ```bash
 # Clone the repo
-git clone https://github.com/YOUR_USERNAME/mcp-server-nse-minimix.git
+git clone https://github.com/prateeekphukar/mcp-server-nse-minimix.git
 cd mcp-server-nse-minimix
 
 # Install dependencies
@@ -54,10 +56,6 @@ from nseindia_mcp.client import NSEClient
 
 async def main():
     async with NSEClient() as client:
-        # Get real-time quote
-        quote = await client.get_quote("RELIANCE")
-        print(f"RELIANCE: ₹{quote.last_price} ({quote.percent_change}%)")
-
         # Get all 135+ indices
         indices = await client.get_all_indices()
         for idx in indices[:5]:
@@ -96,8 +94,8 @@ mcp-server-nse-minimix/
 │       ├── models.py           # Data models (StockQuote, IndexData, etc.)
 │       ├── cache.py            # TTL-based caching layer
 │       ├── utils.py            # Formatting & helper utilities
-│       └── tools.py            # MCP tool registrations
-├── test_all.py                 # Full test suite (19 datapoints)
+│       └── tools.py            # MCP tool definitions (not wired to a server yet)
+├── test_all.py                 # Live check of 19 datapoints
 └── show_options.py             # Example: display top 3 stock options
 ```
 
@@ -147,37 +145,18 @@ mcp-server-nse-minimix/
 
 ---
 
-## 🧪 Test Results
+## 🧪 Tests
 
-Tested on **24-Feb-2026** during live market hours:
+`test_all.py` calls the live NSE site, so results change when NSE changes its API.
 
+```bash
+python test_all.py
 ```
-============================================================
- NSE MCP Server - Full Datapoint Test
-============================================================
-  PASS  get_quote('RELIANCE')          ->  StockQuote
-  PASS  get_multiple_quotes(...)       ->  list[2]
-  PASS  get_all_indices()              ->  list[135]
-  PASS  get_index_data('NIFTY 50')     ->  IndexData
-  PASS  get_market_status()            ->  MarketStatusInfo
-  PASS  get_futures_data('RELIANCE')   ->  list[3]
-  PASS  get_options_data('RELIANCE')   ->  list[201]
-  PASS  get_nifty_futures()            ->  list[3]
-  PASS  get_option_chain('NIFTY')      ->  dict (1143 contracts)
-  PASS  get_company_info('RELIANCE')   ->  CompanyInfo
-  PASS  get_corporate_actions(...)     ->  list[20]
-  PASS  get_top_gainers(3)             ->  list[3]
-  PASS  get_top_losers(3)              ->  list[3]
-  PASS  get_most_active(3)             ->  list[3]
-  PASS  get_advances_declines()        ->  dict
-  PASS  get_mf_schemes()               ->  list[312]
-  PASS  get_currency_rate('USDINR')    ->  CurrencyData
-  PASS  search_symbols('relia')        ->  list[18]
 
-  RESULT:  18 / 19  passed
-------------------------------------------------------------
-  Only failure: get_historical_data -> NSE returns 503 (their server maintenance)
-```
+| Date | Passed | Notes |
+|---|---|---|
+| 21 Dec 2026 (after hours) | 13 / 19 | No data for quotes, company info, most active, symbol search and history |
+| 24 Feb 2026 (market open) | 18 / 19 | Only history failed (NSE returned 503) |
 
 ---
 
@@ -206,10 +185,18 @@ NSE returns **brotli-compressed** responses when `Accept-Encoding: br` is sent. 
 | Package | Purpose |
 |---------|---------|
 | `httpx` | Async HTTP client |
+| `mcp` (1.x) | MCP tool definitions |
 | `pandas` | Data manipulation |
-| `beautifulsoup4` | HTML parsing |
+| `beautifulsoup4`, `lxml` | HTML parsing |
 | `python-dateutil` | Date parsing |
 | `pytz` | Timezone handling |
+
+---
+
+## 🗺️ Roadmap
+
+- [ ] Fix the endpoints that return no data
+- [ ] Add an MCP server entry point that registers the tools in `tools.py`
 
 ---
 
@@ -226,7 +213,7 @@ This project is for **educational and research purposes only**.
 
 ## 📄 License
 
-MIT License
+[MIT](LICENSE)
 
 ---
 
