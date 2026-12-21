@@ -876,7 +876,7 @@ class NSEClient:
         ]
 
     async def get_advances_declines(self) -> Dict:
-        """Get live market breadth across all NSE stocks.
+        """Get live market breadth across all traded securities, including bonds.
 
         NSE endpoint: /api/live-analysis-advance
         """

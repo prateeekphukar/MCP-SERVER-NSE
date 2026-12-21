@@ -199,7 +199,11 @@ def register_tools(mcp: FastMCP, client: NSEClient) -> None:
 
     @mcp.tool()
     async def get_market_breadth() -> Dict[str, Any]:
-        """Number of NSE stocks advancing, declining and unchanged."""
+        """Advancing, declining and unchanged counts, as published by NSE.
+
+        Covers every traded security, including bonds and SME stocks, so the
+        counts are higher than those for mainboard stocks alone.
+        """
         return await client.get_advances_declines()
 
     @mcp.tool()
