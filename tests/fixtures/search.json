@@ -1,0 +1,26 @@
+{
+ "data": [
+  {
+   "change": 0,
+   "companyName": "Reliance Industries Limited",
+   "lastPrice": 0,
+   "pChange": 0,
+   "segment": "in equity",
+   "series": "EQ",
+   "symbol": "RELIANCE",
+   "url": "/get-quotes/equity?symbol=RELIANCE",
+   "webUrl": "/get-quote/equity/RELIANCE/Reliance-Industries-Limited"
+  },
+  {
+   "change": 0,
+   "companyName": "Reliance Power Limited",
+   "lastPrice": 0,
+   "pChange": 0,
+   "segment": "in equity",
+   "series": "EQ",
+   "symbol": "RPOWER",
+   "url": "/get-quotes/equity?symbol=RPOWER",
+   "webUrl": "/get-quote/equity/RPOWER/Reliance-Power-Limited"
+  }
+ ]
+}

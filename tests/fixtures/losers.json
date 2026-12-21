@@ -1,0 +1,118 @@
+{
+ "NIFTY": {
+  "data": [
+   {
+    "symbol": "ADANIENT",
+    "series": "EQ",
+    "open_price": 2300,
+    "high_price": 2307.9,
+    "low_price": 2170,
+    "ltp": 2265.8,
+    "nearWKH": 30.175654853620955,
+    "nearWKL": -29.252709640616086,
+    "prev_price": 2385.8,
+    "net_price": -5.03,
+    "trade_quantity": "779.24 L",
+    "turnover": "17,278.99 Cr",
+    "market_type": "N",
+    "ca_ex_dt": "12-Jun-2026",
+    "ca_purpose": "Dividend - Rs 1.30 Per Share",
+    "perChange": -5.03
+   },
+   {
+    "symbol": "DRREDDY",
+    "series": "EQ",
+    "open_price": 1345,
+    "high_price": 1365,
+    "low_price": 1313,
+    "ltp": 1327,
+    "nearWKH": 8.62769400261654,
+    "nearWKL": -20.52679382379655,
+    "prev_price": 1385.7,
+    "net_price": -4.24,
+    "trade_quantity": "72.13 L",
+    "turnover": "961.27 Cr",
+    "market_type": "N",
+    "ca_ex_dt": "10-Jul-2026",
+    "ca_purpose": "Dividend - Rs 8 Per Share",
+    "perChange": -4.24
+   },
+   {
+    "symbol": "CIPLA",
+    "series": "EQ",
+    "open_price": 1570,
+    "high_price": 1576.4,
+    "low_price": 1525.4,
+    "ltp": 1525.6,
+    "nearWKH": 4.345100006269986,
+    "nearWKL": -30.87415286952046,
+    "prev_price": 1589.5,
+    "net_price": -4.02,
+    "trade_quantity": "14.78 L",
+    "turnover": "228.83 Cr",
+    "market_type": "N",
+    "ca_ex_dt": "05-Jun-2026",
+    "ca_purpose": "Dividend - Rs 13 Per Share",
+    "perChange": -4.02
+   }
+  ]
+ },
+ "allSec": {
+  "data": [
+   {
+    "symbol": "IIFL",
+    "series": "EQ",
+    "open_price": 524,
+    "high_price": 524,
+    "low_price": 451,
+    "ltp": 463.8,
+    "nearWKH": 34.212765957446805,
+    "nearWKL": -13.370813981911514,
+    "prev_price": 523.15,
+    "net_price": -11.34,
+    "trade_quantity": "251.10 L",
+    "turnover": "1,190.89 Cr",
+    "market_type": "N",
+    "ca_ex_dt": "29-Jan-2026",
+    "ca_purpose": "Interim Dividend - Rs 4 Per Share",
+    "perChange": -11.34
+   },
+   {
+    "symbol": "INA",
+    "series": "EQ",
+    "open_price": 88.09,
+    "high_price": 88.09,
+    "low_price": 78.1,
+    "ltp": 78.5,
+    "nearWKH": 51.4863111056177,
+    "nearWKL": -26.55166854747703,
+    "prev_price": 88.09,
+    "net_price": -10.89,
+    "trade_quantity": "30.83 L",
+    "turnover": "25.00 Cr",
+    "market_type": "N",
+    "ca_ex_dt": "-",
+    "ca_purpose": "-",
+    "perChange": -10.89
+   },
+   {
+    "symbol": "BLUECOAST",
+    "series": "EQ",
+    "open_price": 22.55,
+    "high_price": 23.45,
+    "low_price": 20.8,
+    "ltp": 21.01,
+    "nearWKH": 44.35911016949152,
+    "nearWKL": -13.139472267097469,
+    "prev_price": 23.41,
+    "net_price": -10.25,
+    "trade_quantity": "8.56 K",
+    "turnover": "1.91 L",
+    "market_type": "N",
+    "ca_ex_dt": "20-Sep-2024",
+    "ca_purpose": "Annual General Meeting",
+    "perChange": -10.25
+   }
+  ]
+ }
+}

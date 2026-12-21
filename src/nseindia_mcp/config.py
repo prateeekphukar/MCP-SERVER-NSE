@@ -9,7 +9,8 @@ import os
 class ServerConfig:
     """Server configuration settings"""
     # NSE India API endpoints
-    NSE_BASE_URL: str = "https://www.nseindia.com"
+    # nseindia.com answers every request with a redirect here (as of Dec 2026)
+    NSE_BASE_URL: str = "https://www.nseindia.in"
     NSE_API_PATH: str = "/api"
     
     # Request settings
@@ -23,6 +24,7 @@ class ServerConfig:
     # Caching
     CACHE_TTL_REALTIME: float = 1.0  # seconds
     CACHE_TTL_INDEX: float = 1.0
+    CACHE_TTL_OPTION_CHAIN: float = 30.0
     CACHE_TTL_HISTORICAL: float = 300.0  # 5 minutes
     CACHE_TTL_FUNDAMENTAL: float = 3600.0  # 1 hour
     

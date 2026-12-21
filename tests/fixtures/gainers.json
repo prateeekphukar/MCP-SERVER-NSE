@@ -1,0 +1,118 @@
+{
+ "NIFTY": {
+  "data": [
+   {
+    "symbol": "TITAN",
+    "series": "EQ",
+    "open_price": 4662.6,
+    "high_price": 4772.4,
+    "low_price": 4628,
+    "ltp": 4742,
+    "nearWKH": 8.573852353133978,
+    "nearWKL": -23.973856209150327,
+    "prev_price": 4662.6,
+    "net_price": 1.7,
+    "trade_quantity": "12.53 L",
+    "turnover": "590.08 Cr",
+    "market_type": "N",
+    "ca_ex_dt": "09-Jul-2026",
+    "ca_purpose": "Dividend - Rs 15 Per Share",
+    "perChange": 1.7
+   },
+   {
+    "symbol": "BEL",
+    "series": "EQ",
+    "open_price": 422,
+    "high_price": 430.85,
+    "low_price": 421.6,
+    "ltp": 426.15,
+    "nearWKH": 9.990495300454114,
+    "nearWKL": -20.194612889578337,
+    "prev_price": 419.2,
+    "net_price": 1.66,
+    "trade_quantity": "107.49 L",
+    "turnover": "457.92 Cr",
+    "market_type": "N",
+    "ca_ex_dt": "13-Aug-2026",
+    "ca_purpose": "Dividend - Re 0.55 Per Share",
+    "perChange": 1.66
+   },
+   {
+    "symbol": "INFY",
+    "series": "EQ",
+    "open_price": 1105.1,
+    "high_price": 1123.8,
+    "low_price": 1105.1,
+    "ltp": 1115,
+    "nearWKH": 35.47453703703704,
+    "nearWKL": -13.729090167278661,
+    "prev_price": 1098.9,
+    "net_price": 1.47,
+    "trade_quantity": "48.07 L",
+    "turnover": "535.65 Cr",
+    "market_type": "N",
+    "ca_ex_dt": "03-Nov-2026",
+    "ca_purpose": "Interim Dividend - Rs 26 Per Share",
+    "perChange": 1.47
+   }
+  ]
+ },
+ "allSec": {
+  "data": [
+   {
+    "symbol": "DEEP",
+    "series": "EQ",
+    "open_price": 37.59,
+    "high_price": 43.44,
+    "low_price": 37.59,
+    "ltp": 43.44,
+    "nearWKH": 11.653447223917022,
+    "nearWKL": -27.017543859649123,
+    "prev_price": 36.2,
+    "net_price": 20,
+    "trade_quantity": "98.47 K",
+    "turnover": "42.43 L",
+    "market_type": "N",
+    "ca_ex_dt": "-",
+    "ca_purpose": "-",
+    "perChange": 20
+   },
+   {
+    "symbol": "JSWHL",
+    "series": "EQ",
+    "open_price": 10637,
+    "high_price": 12658,
+    "low_price": 10511,
+    "ltp": 12658,
+    "nearWKH": 40.29245283018868,
+    "nearWKL": -23.6495066914135,
+    "prev_price": 10549,
+    "net_price": 19.99,
+    "trade_quantity": "3.22 L",
+    "turnover": "392.32 Cr",
+    "market_type": "N",
+    "ca_ex_dt": "25-Jun-2024",
+    "ca_purpose": "Annual General Meeting",
+    "perChange": 19.99
+   },
+   {
+    "symbol": "DHRUV",
+    "series": "EQ",
+    "open_price": 25.58,
+    "high_price": 26.08,
+    "low_price": 23.61,
+    "ltp": 24.75,
+    "nearWKH": 56.57132830321109,
+    "nearWKL": -50.91463414634146,
+    "prev_price": 21.74,
+    "net_price": 13.85,
+    "trade_quantity": "4.65 L",
+    "turnover": "1.19 Cr",
+    "market_type": "N",
+    "ca_ex_dt": "14-Feb-2025",
+    "ca_purpose": "Interim Dividend - Re 0.10 Per Share",
+    "perChange": 13.85
+   }
+  ]
+ }
+}

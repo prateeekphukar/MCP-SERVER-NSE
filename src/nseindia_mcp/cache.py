@@ -127,6 +127,8 @@ class RequestCache:
         """Cache API response"""
         key = self._make_key(url, params)
         with self._lock:
+            # Option chains are ~500 KB each, so drop expired entries as we go
+            self._response_cache = {k: e for k, e in self._response_cache.items() if e.is_valid}
             self._response_cache[key] = CacheEntry(
                 data=response,
                 timestamp=time.time(),
