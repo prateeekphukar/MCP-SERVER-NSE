@@ -18,7 +18,7 @@ __version__ = "0.3.0"
 __author__ = "NSE India MCP Team"
 
 from .client import NSEClient, NSEError
-from .models import *
+from .models import *  # noqa: F403
 
 __all__ = [
     "NSEClient",

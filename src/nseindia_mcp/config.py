@@ -1,8 +1,7 @@
 """Configuration for NSE India MCP Server"""
 
-from dataclasses import dataclass
-from typing import Optional
 import os
+from dataclasses import dataclass
 
 
 @dataclass

@@ -1,12 +1,10 @@
 """Utility functions for NSE India MCP Server"""
 
-import re
-import time
 import asyncio
-from typing import Optional, List, Dict, Any, Union
-from datetime import datetime, date, timedelta
-from decimal import Decimal
 import json
+import re
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional, Union
 
 
 def format_number(value: Any, decimals: int = 2) -> Optional[float]:
@@ -181,7 +179,7 @@ def retry_decorator(
             for attempt in range(max_retries):
                 try:
                     return await func(*args, **kwargs)
-                except exceptions as e:
+                except exceptions:
                     if attempt == max_retries - 1:
                         raise
                     await asyncio.sleep(current_delay)

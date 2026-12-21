@@ -1,5 +1,7 @@
 # 🇮🇳 NSE India MCP server
 
+[![CI](https://github.com/prateeekphukar/mcp-server-nse-minimix/actions/workflows/ci.yml/badge.svg)](https://github.com/prateeekphukar/mcp-server-nse-minimix/actions/workflows/ci.yml)
+
 A **Model Context Protocol (MCP)** server and async Python client for **National Stock Exchange of India** data: quotes, history, indices, option chains and analytics, futures, movers, deals and corporate actions.
 
 ---
@@ -220,6 +222,9 @@ NSE returns at most 70 rows of history per request without saying so. The client
 
 Prices are not adjusted for splits or bonuses.
 
+### Failures
+A timeout, HTTP 429 or server error is retried once. After that the tool returns an error, never an empty or invented result. Set `NSE_REQUEST_TIMEOUT` (default 10 seconds) to change how long a request may take.
+
 ### Rate limit
 The client sends at most 50 requests a minute and waits when it reaches that. Set `NSE_RATE_LIMIT` to change it.
 
@@ -268,4 +273,4 @@ This project is for **educational and research purposes only**.
 2. Create a feature branch (`git checkout -b feature/amazing-feature`)
 3. Commit your changes (`git commit -m 'Add amazing feature'`)
 4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+5. Open a Pull Request. CI runs `pytest` and `ruff check .`

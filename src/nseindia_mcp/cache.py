@@ -1,13 +1,11 @@
 """Caching mechanism for NSE India MCP Server"""
 
-import json
 import hashlib
-import time
-from typing import Optional, Any, Dict, TypeVar, Type
-from datetime import datetime
-from dataclasses import dataclass
-from functools import wraps
+import json
 import threading
+import time
+from dataclasses import dataclass
+from typing import Any, Dict, Optional, TypeVar
 
 T = TypeVar("T")
 

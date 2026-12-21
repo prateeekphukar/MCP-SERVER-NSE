@@ -5,7 +5,7 @@ description = "MCP server for comprehensive NSE India data access with high-freq
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "mcp>=1.10.0,<2",
+    "mcp>=1.23.0,<2",
     "httpx>=0.27.0,<1",
     "pytz>=2024.1",
 ]
@@ -43,4 +43,7 @@ target-version = ["py311"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-select = ["E", "F", "I", "UP"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]

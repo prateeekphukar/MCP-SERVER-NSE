@@ -4,8 +4,8 @@ from datetime import date, datetime, timedelta
 
 import httpx
 import pytest
-
 from conftest import load
+
 from nseindia_mcp.client import QUOTE_API, NSEError
 from nseindia_mcp.models import MarketStatus
 from nseindia_mcp.utils import format_volume

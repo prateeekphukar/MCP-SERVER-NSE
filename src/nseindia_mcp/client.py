@@ -8,24 +8,37 @@ This client handles NSE India's anti-bot protections by:
 """
 
 import asyncio
-import httpx
 import json
 import logging
 import time
 from collections import deque
-from typing import Optional, Dict, Any, List, Tuple, Union
 from datetime import date, timedelta
+from typing import Any, Dict, List, Optional, Tuple, Union
 
-from .config import ServerConfig, IndexConfig
-from .models import (
-    StockQuote, IndexData, FuturesData, OptionsData,
-    HistoricalData, CompanyInfo, CorporateAction,
-    CurrencyData, MarketStatusInfo, MarketStatus
-)
+import httpx
+
 from .cache import api_cache
+from .config import IndexConfig, ServerConfig
+from .models import (
+    CompanyInfo,
+    CorporateAction,
+    CurrencyData,
+    FuturesData,
+    HistoricalData,
+    IndexData,
+    MarketStatus,
+    MarketStatusInfo,
+    OptionsData,
+    StockQuote,
+)
 from .utils import (
-    clean_symbol, parse_date, parse_datetime, get_nse_time,
-    format_number, format_percentage, format_volume,
+    clean_symbol,
+    format_number,
+    format_percentage,
+    format_volume,
+    get_nse_time,
+    parse_date,
+    parse_datetime,
 )
 
 _debug = logging.getLogger(__name__).debug
